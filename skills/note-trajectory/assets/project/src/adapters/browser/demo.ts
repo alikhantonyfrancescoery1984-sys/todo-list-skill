@@ -12,4 +12,3 @@ export function demoState():State {
   state.observations=state.notes.map(n=>({noteId:n.id,date:'2026-11-20'}));
   return state;
 }
-export function demoBoard():string{return '---\nkanban-plugin: board\n---\n\n'+['我做了什么','AI','课程','english','research','processing','completed'].map(c=>`## ${c}\n\n`).join('')+'%% kanban:settings\n```\n{"show-checkboxes":true}\n```\n%%\n';}

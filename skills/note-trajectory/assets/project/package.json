@@ -1,13 +1,16 @@
 {
   "name": "note-trajectory",
-  "version": "0.7.13",
+  "version": "8.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "node scripts/test.mjs",
-    "check": "npm run typecheck && npm test && npm run build",
+    "check": "npm run typecheck && npm test && npm run build && npm run check:architecture",
+    "check:architecture": "node scripts/architecture-check.mjs",
+    "test:regression": "node scripts/regression-check.mjs",
+    "check:full": "npm run check && npm run test:regression",
     "test:ui": "node scripts/ui-check.mjs",
     "test:tasks-ui": "node scripts/task-ui-check.mjs",
     "test:container-ui": "node scripts/container-ui-check.mjs",

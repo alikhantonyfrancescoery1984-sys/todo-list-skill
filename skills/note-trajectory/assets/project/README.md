@@ -1,6 +1,6 @@
-# 待办清单 · 可独立构建的源码
+# 待办清单 8.0 · 可独立构建的源码
 
-这是随 Skill 分发的源码与离线产物副本，版本见 manifest.json。无个人笔记或运行状态。
+这是随 Skill 分发的源码与离线产物副本，当前版本 8.0.0（以 manifest.json 为准）。无个人笔记或运行状态。
 
 直接打开 dist/index.html 或 dist/statistics.html 查看合成预览；Obsidian 程序在 dist/plugin，仅包含 manifest.json、main.js、styles.css。
 

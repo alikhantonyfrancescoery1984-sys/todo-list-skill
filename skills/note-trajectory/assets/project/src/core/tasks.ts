@@ -1,4 +1,4 @@
-import { fingerprint, type Note, type Task, type Config } from './model';
+import { fingerprint, type Note, type Task, type FolderConfig } from './model';
 /** Plugin-owned block IDs from older versions: remove them so notes stay plain Markdown. */
 const LEGACY_ID=/[ \t]*\^nt-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
 const TASK_LINE=/^(\s*[-*+]\s+\[[ xX]\])\s*(.*)$/;
@@ -53,11 +53,11 @@ export function extractTasks(note: Note, previous: Task[] = []): Task[] {
     return {...f,noteId:note.id,id:blockMatch?.id??(!f.blockId&&!duplicate&&same.length===1?same[0]!.id:generated),ambiguous:duplicateBlock||(!f.blockId&&(duplicate||!!oldAtLine))};
   });
 }
-export function classify(path:string,columns:string[],config:Config):string {
+export function classify(path:string,columns:string[],config:FolderConfig):string {
   const hit=Object.entries(config.columnMap).sort((a,b)=>b[0].length-a[0].length).find(([prefix])=>path.startsWith(prefix));
   if(hit&&columns.includes(hit[1]))return hit[1];
   const normalize=(s:string)=>s.toLowerCase().replace(/[\s-]/g,'');
   for(const dir of path.split('/').slice(0,-1).reverse()){const match=columns.find(c=>normalize(c)===normalize(dir));if(match)return match;}
   if(columns.includes(config.fallback))return config.fallback;
-  throw new Error('缺少目标列和 processing 兜底列，请确认看板结构。');
+  throw new Error('缺少文件夹分类配置。');
 }

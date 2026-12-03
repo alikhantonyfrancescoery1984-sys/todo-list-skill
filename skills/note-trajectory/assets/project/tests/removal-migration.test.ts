@@ -27,7 +27,8 @@ test('upgrade discards old event nodes but preserves task identity, completion, 
  assert.equal(next.schemaVersion,7);assert.equal(next.state.schemaVersion,3);assert(!('activities' in next.state));
  assert.deepEqual(next.state.observations,[{noteId:'a',date:'2026-11-20'},{noteId:'a',date:'2026-11-21'}]);
  for(const key of ['tasks','decisions','deletedNotes'] as const)assert.deepEqual(next[key],old[key]);
- for(const key of ['notes','receipts','completions','operations','successfulRuns','taskRegistry'] as const)assert.deepEqual(next.state[key],old.state[key]);
+ for(const key of ['notes','receipts','completions'] as const)assert.deepEqual(next.state[key],old.state[key]);
+ for(const key of ['operations','successfulRuns','taskRegistry'])assert(!(key in next.state),key+' must not survive migration');
  assert.deepEqual(old,before,'migration must not mutate caller or backup');assert.deepEqual(validateWorkspace(next),next);
  const day=dailyStats(next.state,'2026-11-20');assert(!('sessions' in next.state));assert.equal(day.notes,1);assert.equal(day.completed,1);assert.equal(day.collected,1);assert.equal(day.modules[0]?.name,'AI');
  assert.equal(dailyStats(next.state,'2026-11-21').notes,1);

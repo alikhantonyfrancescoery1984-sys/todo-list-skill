@@ -7,7 +7,7 @@ const initial='Heading\n- [ ] Source first ^one\n- [ ] Source second ^two\nKeep 
 function setup(text=initial,raw:unknown=null){
  let source=text,saved:WorkspaceData|undefined,failWrite=false,failSave=false,writes=0;
  const file={path:'AI learning/sync.md',extension:'md',stat:{size:100}},clock=new SimulatedClock(new Date('2026-11-21T10:00:00+08:00'));
- const c=new WorkspaceController({async read(){return {text:source,indexed:true}}},clock,{async save(d){if(failSave)throw new Error('disk full');saved=structuredClone(d)}},async()=>true,raw,async(t)=>{writes++;if(failWrite)throw new Error('source write failed');source=deleteSourceTask(source,t)});
+ const c=new WorkspaceController({async read(){return {text:source,indexed:true}}},clock,{async save(d){if(failSave)throw new Error('disk full');saved=structuredClone(d)}},async()=>true,raw,{deleteSource:async(t)=>{writes++;if(failWrite)throw new Error('source write failed');source=deleteSourceTask(source,t)}});
  return {c,file,clock,get source(){return source},get saved(){return saved},get writes(){return writes},async update(s:string){source=s;c.indexed(file,s);await c.collect(c.state.notes.find(n=>n.path===file.path)!.id)},failWrite(v:boolean){failWrite=v},failSave(v:boolean){failSave=v}};
 }
 test('source checkbox completes the same task once, retaining its local label and deadline across restart',async()=>{

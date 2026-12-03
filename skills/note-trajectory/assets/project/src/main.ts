@@ -17,6 +17,8 @@ import {renderTasks,bindModuleSortables,type TaskViewMode} from './ui/workspace/
 import {localDate} from './core/scheduler';import {renderModuleDistribution,renderStatistics} from './ui/statistics/view';
 import {escapeHtml as esc} from './ui/html';
 import {deadlineState,reminderAt} from './core/planning';
+import {captureUi,restoreUi} from './ui/workspace/ui-state';
+import {handleWorkspaceAction} from './ui/workspace/actions';
 
 const VIEW='note-trajectory-readonly';
 
@@ -28,6 +30,12 @@ export default class NoteWorkspace extends Plugin {
   private stopped=false;
   async onload():Promise<void>{
     const data=await this.loadData();
+    // Keep a copy of the pre-migration document so a bad conversion can always be recovered.
+    const schema=(data as {schemaVersion?:number}|null)?.schemaVersion;
+    if(data&&schema!==undefined&&schema!==7&&this.manifest.dir){
+      try{await this.app.vault.adapter.write(`${this.manifest.dir}/data.backup-${Date.now()}.json`,JSON.stringify(data));}
+      catch(error){console.warn('note-trajectory: 迁移备份失败',error);}
+    }
     try{this.controller=new WorkspaceController({read:async(source:SourceFile)=>{
       const file=source as TFile;
       const views=this.app.workspace.getLeavesOfType('markdown').map(l=>l.view).filter((v):v is MarkdownView=>v instanceof MarkdownView);
@@ -40,26 +48,30 @@ export default class NoteWorkspace extends Plugin {
         if(cleaned!==text)text=await this.app.vault.process(file,current=>current===text?cleaned:current);
       }
       return {text,indexed:!!this.app.metadataCache.getFileCache(file)};
-    }},{now:()=>new Date()},{save:value=>this.saveData(value)},question=>this.askImport(question),data??null,async(task,path)=>{
-      const file=this.app.vault.getFileByPath(path);if(!file)return;
-      await this.app.vault.process(file,current=>{
-        const views=this.app.workspace.getLeavesOfType('markdown').map(l=>l.view).filter((v):v is MarkdownView=>v instanceof MarkdownView&&v.file?.path===path);
-        if(views.some(v=>v.editor.getValue()!==current))throw new Error('笔记仍在保存中，请稍后重试删除。');
-        return deleteSourceTask(current,task);
-      });
-    },question=>this.askGroup(question),async(task,path,done)=>{
-      const file=this.app.vault.getFileByPath(path);
-      if(!file){new Notice('这条待办的来源笔记已不可用，只在插件里勾选。');return;}
-      try{
+    }},{now:()=>new Date()},{save:value=>this.saveData(value)},question=>this.askImport(question),data??null,{
+      deleteSource:async(task,path)=>{
+        const file=this.app.vault.getFileByPath(path);if(!file)return;
         await this.app.vault.process(file,current=>{
           const views=this.app.workspace.getLeavesOfType('markdown').map(l=>l.view).filter((v):v is MarkdownView=>v instanceof MarkdownView&&v.file?.path===path);
-          if(views.some(v=>v.editor.getValue()!==current))throw new Error('笔记正在编辑，保存后再勾选');
-          return setSourceChecked(current,task,done);
+          if(views.some(v=>v.editor.getValue()!==current))throw new Error('笔记仍在保存中，请稍后重试删除。');
+          return deleteSourceTask(current,task);
         });
-      }catch(error){new Notice(error instanceof Error?error.message:String(error));}
+      },
+      confirmGroup:question=>this.askGroup(question),
+      writeSourceCheck:async(task,path,done)=>{
+        const file=this.app.vault.getFileByPath(path);
+        if(!file){new Notice('这条待办的来源笔记已不可用，只在插件里勾选。');return;}
+        try{
+          await this.app.vault.process(file,current=>{
+            const views=this.app.workspace.getLeavesOfType('markdown').map(l=>l.view).filter((v):v is MarkdownView=>v instanceof MarkdownView&&v.file?.path===path);
+            if(views.some(v=>v.editor.getValue()!==current))throw new Error('笔记正在编辑，保存后再勾选');
+            return setSourceChecked(current,task,done);
+          });
+        }catch(error){new Notice(error instanceof Error?error.message:String(error));}
+      }
     });}
     catch(error){new Notice('任务数据无法载入，原数据已保留。');throw error;}
-    registerUpdateCommand(this,()=>this.controller.ready());
+    registerUpdateCommand(this);
     this.edits=new EditorSync((f,text)=>{if(!this.stopped)this.controller.edit(f,text);},(f,text)=>this.controller.indexed(f,text),(fn,ms)=>window.setTimeout(fn,ms),timer=>window.clearTimeout(timer));
     this.registerView(VIEW,leaf=>new WorkspaceView(leaf,this));
     this.registerEditorExtension(hideTaskBlockIds);
@@ -124,30 +136,31 @@ class WorkspaceView extends ItemView {
   async onClose():Promise<void>{this.viewEvents.abort();this.unsubscribe?.();this.unsubscribe=undefined;this.unbindSortables?.();this.unbindSortables=undefined;this.editorModal?.close();this.taskGroupModal?.close();this.moduleModal?.close();this.hints?.dispose();this.contentEl.classList.remove('note-workspace-host','note-workspace-root');this.contentEl.style.removeProperty('background-color');this.contentEl.empty();}
   private tasks():string{return renderTasks(this.plugin.controller,this.taskFilter,id=>{const n=this.plugin.controller.state.notes.find(n=>n.id===id);return 'obsidian://open?vault='+encodeURIComponent(this.app.vault.getName())+'&file='+encodeURIComponent(n?.path??'');},this.expandedTaskFiles,this.taskView,this.moduleFilter);}
   render():void{
-    this.hints?.hide();this.unbindSortables?.();this.unbindSortables=undefined;const c=this.plugin.controller;this.homeDate=localDate(c.now());
+    this.hints?.hide();this.unbindSortables?.();this.unbindSortables=undefined;const c=this.plugin.controller;this.homeDate=localDate(c.now());const ui=captureUi(this.contentEl);
     this.contentEl.innerHTML=`<header><strong>${this.stats?'每日统计':'待办清单'}</strong><button data-action="stats">${this.stats?'返回任务':'统计'}</button></header><p class="readonly-notice">本地保存 · 持续积累</p>${c.storageError?`<p class="storage-error" role="alert">${esc(c.storageError)} <button data-action="retry-save">重试保存</button></p>`:''}${this.stats?this.statistics():`<div class="home-modules note-workspace-statistics">${renderModuleDistribution(c.state,localDate(c.now()),c.analyticsContext)}</div><div class="readonly-disclosure"><button class="readonly-toggle" data-action="tasks" aria-expanded="${this.tasksOpen}" aria-controls="readonly-task-body" aria-label="${this.tasksOpen?'收起':'展开'}任务"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" style="transform:rotate(${this.tasksOpen?180:0}deg)"><path d="m6 9 6 6 6-6"/></svg></button><span class="tasks-heading">待办</span><button class="task-add-header" data-action="new-task" aria-label="创建待办">＋</button></div><div id="readonly-task-body" class="readonly-task-body" ${this.tasksOpen?'':'hidden'}>${this.tasks()}</div>`}<details><summary>记录与导入状态</summary><p>累计 ${c.tasks.length} 条任务 · ${c.pending.length} 条待办 · 任务与历史保存在插件本地文件</p>${Object.entries(c.data.decisions).filter(([,decision])=>decision==='skip').map(([id])=>`<p>${esc(c.title(id))} · 已跳过 <button data-action="recheck" data-note="${esc(id)}">重新读取</button></p>`).join('')}${[...c.observed.values()].filter(n=>n.error).map(n=>`<p>${esc(n.path)}：${esc(n.error)}</p>`).join('')}</details>`;if(!this.stats)this.unbindSortables=bindModuleSortables(this.contentEl,c);
+    restoreUi(this.contentEl,ui);
   }
   private statistics():string{return renderStatistics(this.plugin.controller.state,this.statsDate,{dateControls:true,source:this.plugin.controller.analyticsContext});}
   refreshTimedUI():void{const c=this.plugin.controller,now=c.now().getTime();if(!this.stats&&this.homeDate!==localDate(c.now()))this.render();else paintDeadlines(this.contentEl,c);for(const task of c.pending){const status=deadlineState(task,now);if(!task.reminder||(status!=='warning'&&status!=='overdue'))continue;const key=task.id+':'+reminderAt(task);if(this.reminded.has(key))continue;this.reminded.add(key);new Notice((status==='overdue'?'待办已截止：':'待办即将截止：')+displayTaskName(task),10000);}}
   private openModule(moduleId?:string):void{const module=moduleId?this.plugin.controller.modules.find(m=>m.id===moduleId):undefined;if(moduleId&&!module)return;this.moduleModal?.close();this.moduleModal=new ModuleEditorModal(this.app,this.plugin.controller,module,id=>{this.moduleFilter=id;this.taskView='project';this.tasksOpen=true;this.render();},id=>{if(this.moduleFilter===id)this.moduleFilter=undefined;this.render();});this.moduleModal.open();}
   private openEditor(taskId?:string):void{this.tasksOpen=true;this.render();const task=taskId?this.plugin.controller.tasks.find(t=>t.id===taskId):undefined;if(taskId&&!task)return;this.editorModal?.close();this.editorModal=new TaskEditorModal(this.app,this.plugin.controller,task,()=>{this.render();},()=>{((taskId?this.contentEl.querySelector<HTMLButtonElement>('[data-action=edit-task][data-task="'+CSS.escape(taskId)+'"]'):null)??this.contentEl.querySelector<HTMLButtonElement>('.task-add-header'))?.focus();});this.editorModal.open();}
-  private click(event:MouseEvent):void{const blank=taskClick(event.target as Element);if(blank){this.openEditor(blank.id);return;}const b=(event.target as Element).closest<HTMLElement>('button,a[data-action]');if(!b)return;
-    const action=b.dataset.action;
-    if(action==='task-group-menu'){event.preventDefault();event.stopPropagation();const group=this.plugin.controller.groups.find(g=>g.id===b.dataset.group);this.taskGroupModal?.close();this.taskGroupModal=new TaskGroupModal(this.app,this.plugin.controller,group,()=>this.render());this.taskGroupModal.open();return;}
-    if(action==='module-menu'){this.openModule(b.dataset.moduleId);return;}
-    if(action==='new-module'){this.openModule();return;}
-    if(action==='clear-module'){this.moduleFilter=undefined;this.render();return;}
-    if(action==='task-view'){this.moduleFilter=undefined;this.taskView=(b.dataset.view as TaskViewMode)??'today';this.render();return;}
-    if(action==='new-task'||action==='edit-task'){this.openEditor(b.dataset.task);return;}
-    if(action==='filter'){this.taskFilter=b.dataset.filter==='done'?'done':'pending';this.render();return;}
-    if(action==='retry-save'){void this.plugin.controller.persist().catch(()=>{});return;}
-    if(action==='recheck'){
-      const id=b.dataset.note,n=this.plugin.controller.state.notes.find(n=>n.id===id),file=n&&this.app.vault.getFileByPath(n.path);
-      if(file)void this.plugin.controller.open(file).then(()=>this.plugin.controller.collect(n!.id,true)).catch(error=>new Notice(String(error)));return;
-    }
-    if(action==='source-note'){event.preventDefault();event.stopPropagation();const n=this.plugin.controller.state.notes.find(n=>n.id===b.dataset.note),file=n&&this.app.vault.getFileByPath(n.path);if(file)void this.app.workspace.getLeaf('tab').openFile(file,{active:true,eState:{line:Number(b.dataset.line)}});else new Notice('源笔记已不可用。');return;}
-    if(action==='day'){this.statsDate=b.dataset.date!;this.render();return;}
-    if(action==='stats'){if(!this.stats)this.savedScroll=this.contentEl.scrollTop;this.stats=!this.stats;this.render();this.contentEl.scrollTop=this.stats?0:this.savedScroll;}if(action==='tasks'){this.tasksOpen=!this.tasksOpen;this.render();}
+  private click(event:MouseEvent):void{
+    const blank=taskClick(event.target as Element);if(blank){this.openEditor(blank.id);return;}
+    const b=(event.target as Element).closest<HTMLElement>('button,a[data-action]');if(!b)return;
+    handleWorkspaceAction(b.dataset.action,b,event,{
+      openTask:id=>this.openEditor(id),
+      openModule:id=>this.openModule(id),
+      openGroup:groupId=>{const group=this.plugin.controller.groups.find(g=>g.id===groupId);this.taskGroupModal?.close();this.taskGroupModal=new TaskGroupModal(this.app,this.plugin.controller,group,()=>this.render());this.taskGroupModal.open();},
+      openSource:(noteId,line)=>{const n=this.plugin.controller.state.notes.find(n=>n.id===noteId),file=n&&this.app.vault.getFileByPath(n.path);if(file)void this.app.workspace.getLeaf('tab').openFile(file,{active:true,eState:{line}});else new Notice('源笔记已不可用。');},
+      toggleTasks:()=>{this.tasksOpen=!this.tasksOpen;this.render();},
+      selectView:view=>{this.moduleFilter=undefined;this.taskView=view;this.render();},
+      setFilter:filter=>{this.taskFilter=filter;this.render();},
+      clearModule:()=>{this.moduleFilter=undefined;this.render();},
+      setStatsDate:date=>{this.statsDate=date;this.render();},
+      toggleStats:()=>{if(!this.stats)this.savedScroll=this.contentEl.scrollTop;this.stats=!this.stats;this.render();this.contentEl.scrollTop=this.stats?0:this.savedScroll;},
+      recheck:noteId=>{const n=this.plugin.controller.state.notes.find(n=>n.id===noteId),file=n&&this.app.vault.getFileByPath(n.path);if(file)void this.plugin.controller.open(file).then(()=>this.plugin.controller.collect(noteId,true)).catch(error=>new Notice(String(error)));},
+      retrySave:()=>{void this.plugin.controller.persist().catch(()=>{});}
+    });
   }
 }
 

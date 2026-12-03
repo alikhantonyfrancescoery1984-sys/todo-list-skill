@@ -14,6 +14,8 @@ import {escapeHtml as esc} from './ui/html';
 import {renderModuleDistribution,renderStatistics} from './ui/statistics/view';
 import {renderTasks,bindModuleSortables,type TaskViewMode} from './ui/workspace/tasks';
 import {deadlineState,reminderAt} from './core/planning';
+import {captureUi,restoreUi} from './ui/workspace/ui-state';
+import {handleWorkspaceAction} from './ui/workspace/actions';
 
 const KEY='note-trajectory-workspace-preview-v2';
 interface Source {path:string;text:string}
@@ -25,7 +27,7 @@ function fresh():Demo{
   const state=demoState(),sources=state.notes.map(n=>({path:n.path,text:n.text}));
   const tasks=state.notes.flatMap(n=>extractTasks(n).map(t=>({...t,collectedAt:'2026-11-20T08:04:00+08:00'})));
   state.receipts=state.notes.map(n=>({id:id('receipt'),noteId:n.id,taskIds:tasks.filter(t=>t.noteId===n.id).map(t=>t.id),at:'2026-11-20T08:04:00+08:00'}));
-  for(const note of state.notes)note.text='';state.taskRegistry=[];
+  for(const note of state.notes)note.text='';
   return {format:'note-trajectory-standalone',schemaVersion:2,workspace:{schemaVersion:7,taskGroups:[],groupDecisions:{},manualModules:[],hiddenModules:[],sourceModuleNames:{},state,tasks,decisions:{},deletedNotes:[]},sources,now:new Date().toISOString()};
 }
 function validate(raw:unknown):Demo{
@@ -50,7 +52,7 @@ function confirmImport(question:{path:string;count:number}):Promise<boolean>{
   }));promptTail=result.catch(()=>{});return result;
 }
 function setup(data:WorkspaceData){
-  unsub?.();hints?.dispose();c=new WorkspaceController({async read(f){return {text:sources.find(n=>n.path===f.path)?.text??'',indexed:true};}},clock,{async save(workspace){if(warning)throw new Error('原数据待检查，停止覆盖。');if(failNext){failNext=false;throw new Error('模拟磁盘保存失败');}localStorage.setItem(KEY,JSON.stringify({format:'note-trajectory-standalone',schemaVersion:2,workspace,sources,now:clock.now().toISOString()} satisfies Demo));}},confirmImport,data,async(task,path)=>{const source=sources.find(n=>n.path===path);if(source)source.text=deleteSourceTask(source.text,task);},confirmFolderGroup);unsub=c.subscribe(render);hints=bindTaskHints(app,c);
+  unsub?.();hints?.dispose();c=new WorkspaceController({async read(f){return {text:sources.find(n=>n.path===f.path)?.text??'',indexed:true};}},clock,{async save(workspace){if(warning)throw new Error('原数据待检查，停止覆盖。');if(failNext){failNext=false;throw new Error('模拟磁盘保存失败');}localStorage.setItem(KEY,JSON.stringify({format:'note-trajectory-standalone',schemaVersion:2,workspace,sources,now:clock.now().toISOString()} satisfies Demo));}},confirmImport,data,{deleteSource:async(task,path)=>{const source=sources.find(n=>n.path===path);if(source)source.text=deleteSourceTask(source.text,task);},confirmGroup:confirmFolderGroup});unsub=c.subscribe(render);hints=bindTaskHints(app,c);
 }
 setup(initial.workspace);
 const title=(noteId:string)=>c.title(noteId);
@@ -58,9 +60,9 @@ const isStats=()=>location.hash.startsWith('#statistics');
 function header(){return `<header class="topbar"><div class="identity"><h1>${isStats()?'每日统计':'待办清单'}</h1><span class="date-caption">${(isStats()?statsDate:localDate(clock.now())).replaceAll('-','.')}</span></div><button class="quiet-button stats-entry" data-action="stats">${isStats()?'返回任务':'统计'}</button></header>`;}
 function footer(){return `<footer class="page-footer"><span>本地演示 · 全部为合成数据</span><button class="text-button" data-action="desk">${desk?'收起':'打开'}演示工作台</button></footer><section class="workbench" id="workbench" ${desk?'':'hidden'}><h2>演示工作台</h2><p class="data-note">独立任务管理 · 无需看板分发</p><div class="workbench-grid"><div><label for="note-picker">模拟笔记</label><select id="note-picker">${sources.map(n=>`<option ${n.path===selected?'selected':''} value="${esc(n.path)}">${esc(n.path)}</option>`).join('')}</select><label for="note-editor">笔记内容</label><textarea id="note-editor" rows="8">${esc(sources.find(n=>n.path===selected)?.text??'')}</textarea><div class="action-row"><button class="primary-button" data-action="save">保存模拟笔记</button><button class="quiet-button" data-action="visit">记录访问</button><button class="quiet-button" data-action="recheck">重新读取待办</button><button class="quiet-button" data-action="bulk-demo">创建 7 条待办的测试笔记</button></div></div><div><h3>模拟时钟</h3><output>${localDate(clock.now())} ${time(clock.now().toISOString())}</output><div class="action-row"><button class="quiet-button" data-action="advance">推进 30 分钟</button></div><div class="action-row"><button class="quiet-button" data-action="fail">下次保存失败</button><button class="quiet-button" data-action="retry-save">重试保存</button></div><h3>演示数据</h3><div class="action-row"><button class="quiet-button" data-action="export">导出 JSON</button><button class="quiet-button" data-action="import">导入 JSON</button></div><input type="file" id="import-file" accept=".json,application/json" hidden></div></div></section><p class="toast" id="status" role="status" aria-live="polite"></p>`;}
 function render(){
-  hints?.hide();unbindSortables?.();unbindSortables=undefined;homeDate=localDate(clock.now());
+  hints?.hide();unbindSortables?.();unbindSortables=undefined;homeDate=localDate(clock.now());const ui=captureUi(app);
   const body=isStats()?renderStatistics(c.state,statsDate,{title,time,dateControls:true,source:c.analyticsContext}):`<main id="main" tabindex="-1" class="workspace-view"><div class="home-modules note-workspace-statistics">${renderModuleDistribution(c.state,localDate(clock.now()),c.analyticsContext)}</div><section class="tasks-section"><div class="disclosure-heading"><button class="icon-button" id="tasks-toggle" data-action="tasks" aria-expanded="${tasksOpen}" aria-controls="tasks-body" aria-label="${tasksOpen?'收起':'展开'}任务">${icon.down}</button><span class="tasks-label shown">待办</span><button class="task-add-header" data-action="new-task" aria-label="创建待办">＋</button></div><div id="tasks-body" class="disclosure ${tasksOpen?'open':''}" ${tasksOpen?'':'inert'}><div class="disclosure-inner">${renderTasks(c,filter,_id=>'#workbench',expandedTaskFiles,taskView)}</div></div></section></main>`;
-  app.innerHTML=`${header()}${warning||c.storageError?`<p class="storage-error" role="alert">${esc(warning||c.storageError)} <button data-action="retry-save">重试保存</button></p>`:''}${body}${footer()}`;if(!isStats())unbindSortables=bindModuleSortables(app,c);
+  app.innerHTML=`${header()}${warning||c.storageError?`<p class="storage-error" role="alert">${esc(warning||c.storageError)} <button data-action="retry-save">重试保存</button></p>`:''}${body}${footer()}`;if(!isStats())unbindSortables=bindModuleSortables(app,c);restoreUi(app,ui);
 }
 function notify(message:string){const el=document.querySelector('#status');if(el){el.textContent=message;el.classList.add('visible');}}
 async function run(work:()=>Promise<void>){try{await work();await c.ready();render();notify('已保存。');}catch(error){render();notify(error instanceof Error?error.message:String(error));}}
@@ -86,18 +88,22 @@ app.addEventListener('click',e=>{
   const blank=taskClick(e.target as Element);if(blank){openEditor(blank.id);return;}
   const b=(e.target as Element).closest<HTMLElement>('button,a[data-action]');if(!b)return;
   const a=b.dataset.action;
-  if(a==='task-group-menu'){e.preventDefault();e.stopPropagation();openTaskGroup(b.dataset.group);return;}
-  if(a==='module-menu'){openModule(b.dataset.moduleId!);return;}
-  if(a==='clear-module'){moduleFilter=undefined;render();return;}
-  if(a==='restore-module'){void run(()=>c.showModule(b.dataset.moduleId!));return;}
-  if(a==='new-task'||a==='edit-task'){openEditor(b.dataset.task);return;}
-  if(a==='task-view'){moduleFilter=undefined;taskView=(b.dataset.view as TaskViewMode)??'today';render();return;}
-  if(a==='source-note'){e.preventDefault();showNote(b.dataset.note!);return;}
-  if(a==='tasks'){tasksOpen=!tasksOpen;render();return;}if(a==='filter'){filter=b.dataset.filter==='done'?'done':'pending';render();return;}
-  if(a==='stats'){location.hash=isStats()?'home':'statistics';return;}
+  if(handleWorkspaceAction(a,b,e,{
+    openTask:openEditor,
+    openModule:id=>{if(id)openModule(id);},
+    openGroup:openTaskGroup,
+    openSource:showNote,
+    toggleTasks:()=>{tasksOpen=!tasksOpen;render();},
+    selectView:view=>{moduleFilter=undefined;taskView=view;render();},
+    setFilter:value=>{filter=value;render();},
+    clearModule:()=>{moduleFilter=undefined;render();},
+    setStatsDate:value=>{statsDate=value;render();},
+    toggleStats:()=>{location.hash=isStats()?'home':'statistics';},
+    recheck:noteId=>{void run(async()=>{const known=c.state.notes.find(n=>n.id===noteId)??c.state.notes.find(n=>n.path===selected),path=known?.path??selected;await c.open(file(path));const n=known??c.state.notes.find(n=>n.path===path);if(n)await c.collect(n.id,true);});},
+    retrySave:()=>{void run(()=>c.persist());},
+    restoreModule:moduleId=>{void run(()=>c.showModule(moduleId));}
+  }))return;
   if(a==='desk'){desk=!desk;render();return;}
-  if(a==='day'){statsDate=b.dataset.date!;render();return;}
-  if(a==='recheck'){void run(async()=>{await c.open(file(selected));const n=c.state.notes.find(n=>n.path===selected);if(n)await c.collect(n.id,true);});return;}
   if(a==='save'){const text=document.querySelector<HTMLTextAreaElement>('#note-editor')!.value,path=selected;void run(async()=>{const source=sources.find(n=>n.path===path)!;source.text=text;const f=file(path);if(!c.observed.size)await c.open(f);c.edit(f,text);c.indexed(f,text);await c.collect(c.state.notes.find(n=>n.path===path)!.id);});return;}
   if(a==='visit'){void run(async()=>{await c.open(file(selected));});return;}
   if(a==='bulk-demo'){const path='合成测试/多待办测试.md';if(!sources.some(n=>n.path===path))sources.push({path,text:'# 合成多待办测试\n'+Array.from({length:7},(_,i)=>`- [ ] 测试待办 ${i+1} ^bulk-${i}`).join('\n')});selected=path;void run(async()=>{await c.open(file(path));});return;}

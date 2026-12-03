@@ -31,7 +31,6 @@ var import_obsidian = require("obsidian");
 
 // src/updater/core.ts
 var UPDATE_REPO = "alikhantonyfrancescoery1984-sys/todo-list-skill";
-var UPDATE_FILES = ["main.js", "styles.css", "manifest.json"];
 function versionCompare(a, b) {
   const parse2 = (s) => {
     if (!/^\d+\.\d+\.\d+$/.test(s)) throw new Error("\u7248\u672C\u683C\u5F0F\u9700\u8981 x.y.z\u3002");
@@ -45,8 +44,8 @@ function versionCompare(a, b) {
 }
 var get = async (http2, url, max = 8e6) => {
   const r = await http2.get(url);
-  if (r.status !== 200) throw new Error(r.status === 403 || r.status === 429 ? "GitHub\u8BF7\u6C42\u53D7\u9650\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" : "\u66F4\u65B0\u4E0B\u8F7D\u5931\u8D25\uFF0CHTTP " + r.status);
-  if (new TextEncoder().encode(r.text).length > max) throw new Error("\u66F4\u65B0\u6587\u4EF6\u8D85\u8FC7\u5927\u5C0F\u4E0A\u9650\u3002");
+  if (r.status !== 200) throw new Error(r.status === 403 || r.status === 429 ? "GitHub\u8BF7\u6C42\u53D7\u9650\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" : "\u66F4\u65B0\u68C0\u67E5\u5931\u8D25\uFF0CHTTP " + r.status);
+  if (new TextEncoder().encode(r.text).length > max) throw new Error("\u66F4\u65B0\u4FE1\u606F\u8D85\u8FC7\u5927\u5C0F\u4E0A\u9650\u3002");
   return r.text;
 };
 async function checkUpdate(http2, current) {
@@ -54,49 +53,9 @@ async function checkUpdate(http2, current) {
   if (r.draft || r.prerelease) throw new Error("\u53EA\u652F\u6301\u6B63\u5F0F\u7248\u672C\u66F4\u65B0\u3002");
   const version2 = String(r.tag_name ?? "").replace(/^v/, "");
   if (versionCompare(version2, current) <= 0) return null;
-  const urls = {};
-  for (const name of [...UPDATE_FILES, "update.json"]) {
-    const matches2 = Array.isArray(r.assets) ? r.assets.filter((a) => a.name === name) : [];
-    if (matches2.length !== 1) throw new Error("\u8BE5\u7248\u672C\u7F3A\u5C11\u76F4\u63A5\u66F4\u65B0\u9644\u4EF6 " + name + "\uFF0C\u8BF7\u4F5C\u8005\u6267\u884C\u6587\u6863\u4E2D\u7684\u53D1\u5E03\u547D\u4EE4\u3002");
-    const url = matches2[0].browser_download_url, prefix = "https://github.com/" + UPDATE_REPO + "/releases/download/" + encodeURIComponent(r.tag_name) + "/";
-    if (url !== prefix + name) throw new Error("\u66F4\u65B0\u9644\u4EF6\u6765\u6E90\u4E0D\u7B26\u5408\u672C\u9879\u76EE\u4ED3\u5E93\u3002");
-    urls[name] = url;
-  }
-  return { version: version2, urls, notes: typeof r.body === "string" ? r.body.slice(0, 4e3) : "" };
-}
-async function downloadUpdate(http2, release, hostVersion) {
-  const meta = JSON.parse(await get(http2, release.urls["update.json"], 2e4));
-  if (meta.version !== release.version || meta.pluginId !== "note-trajectory" || !meta.files) throw new Error("\u66F4\u65B0\u6821\u9A8C\u6E05\u5355\u4E0D\u5339\u914D\u3002");
-  const bundle = {};
-  for (const name of UPDATE_FILES) {
-    const content = await get(http2, release.urls[name]);
-    const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content)))].map((v) => v.toString(16).padStart(2, "0")).join("");
-    if (meta.files[name] !== hash) throw new Error("\u66F4\u65B0\u6587\u4EF6\u6821\u9A8C\u5931\u8D25\uFF1A" + name);
-    bundle[name] = content;
-  }
-  const manifest = JSON.parse(bundle["manifest.json"]);
-  if (manifest.id !== "note-trajectory" || manifest.version !== release.version || versionCompare(hostVersion, manifest.minAppVersion) < 0) throw new Error("\u63D2\u4EF6\u8EAB\u4EFD\u3001\u7248\u672C\u4E0D\u5339\u914D\u6216Obsidian\u7248\u672C\u8FC7\u4F4E\u3002");
-  if (!bundle["main.js"].trim() || !bundle["styles.css"].trim()) throw new Error("\u66F4\u65B0\u7A0B\u5E8F\u6587\u4EF6\u4E3A\u7A7A\u3002");
-  return bundle;
-}
-async function installUpdate(store, bundle, current) {
-  const previous = {};
-  for (const name of UPDATE_FILES) previous[name] = await store.read(name);
-  if (JSON.parse(previous["manifest.json"]).version !== current) throw new Error("\u672C\u673A\u7A0B\u5E8F\u5DF2\u88AB\u5176\u5B83\u65B9\u5F0F\u66F4\u65B0\uFF0C\u8BF7\u5148\u91CD\u8F7D\u518D\u68C0\u67E5\u3002");
-  const backup = await store.backup(previous);
-  try {
-    for (const name of UPDATE_FILES) await store.write(name, bundle[name]);
-    for (const name of UPDATE_FILES) if (await store.read(name) !== bundle[name]) throw new Error("\u5199\u5165\u6838\u9A8C\u5931\u8D25\uFF1A" + name);
-  } catch (error) {
-    const failed = [];
-    for (const name of UPDATE_FILES) try {
-      await store.write(name, previous[name]);
-    } catch {
-      failed.push(name);
-    }
-    throw new Error("\u66F4\u65B0\u5931\u8D25\uFF1B" + (failed.length ? "\u90E8\u5206\u56DE\u6EDA\u5931\u8D25\uFF0C\u8BF7\u4ECE\u5907\u4EFD\u6062\u590D " + failed.join("\u3001") : "\u5DF2\u6062\u590D\u539F\u7A0B\u5E8F") + "\u3002\u5907\u4EFD\uFF1A" + backup + "\uFF1B" + String(error));
-  }
-  return backup;
+  const prefix = "https://github.com/" + UPDATE_REPO + "/releases/tag/", url = String(r.html_url ?? "");
+  if (!url.startsWith(prefix)) throw new Error("\u66F4\u65B0\u9875\u9762\u6765\u6E90\u4E0D\u7B26\u5408\u672C\u9879\u76EE\u4ED3\u5E93\u3002");
+  return { version: version2, url, notes: typeof r.body === "string" ? r.body.slice(0, 4e3) : "" };
 }
 
 // src/updater/host.ts
@@ -104,11 +63,11 @@ var http = { async get(url) {
   const r = await (0, import_obsidian.requestUrl)({ url, throw: false });
   return { status: r.status, text: r.text };
 } };
-function registerUpdateCommand(plugin, ready) {
+function registerUpdateCommand(plugin) {
   let busy = false;
   plugin.addCommand({ id: "check-plugin-update", name: "\u68C0\u67E5\u66F4\u65B0", callback: () => {
     if (busy) {
-      new import_obsidian.Notice("\u6B63\u5728\u68C0\u67E5\u6216\u5B89\u88C5\u66F4\u65B0\u3002");
+      new import_obsidian.Notice("\u6B63\u5728\u68C0\u67E5\u66F4\u65B0\u3002");
       return;
     }
     busy = true;
@@ -119,22 +78,7 @@ function registerUpdateCommand(plugin, ready) {
           new import_obsidian.Notice("\u5F53\u524D\u5DF2\u662F\u6700\u65B0\u7248\u672C\u3002");
           return;
         }
-        await new Promise((resolve) => {
-          new UpdateModal(plugin.app, release, plugin.manifest.version, async () => {
-            const bundle = await downloadUpdate(http, release, import_obsidian.apiVersion);
-            await ready();
-            const dir = plugin.manifest.dir;
-            if (!dir || !(0, import_obsidian.normalizePath)(dir).endsWith("/note-trajectory")) throw new Error("\u63D2\u4EF6\u5B89\u88C5\u76EE\u5F55\u4E0D\u5339\u914D\u3002");
-            const adapter = plugin.app.vault.adapter;
-            await installUpdate({ read: (name) => adapter.read((0, import_obsidian.normalizePath)(dir + "/" + name)), write: (name, text) => adapter.write((0, import_obsidian.normalizePath)(dir + "/" + name), text), async backup(files) {
-              const path = (0, import_obsidian.normalizePath)(dir + "/.update-backup/" + plugin.manifest.version + "-" + Date.now());
-              await adapter.mkdir(path);
-              for (const name of UPDATE_FILES) await adapter.write(path + "/" + name, files[name]);
-              return path;
-            } }, bundle, plugin.manifest.version);
-            new import_obsidian.Notice("\u65B0\u7248\u7A0B\u5E8F\u5DF2\u5B89\u88C5\u3002\u8BF7\u5173\u95ED\u518D\u5F00\u542F\u201C\u5F85\u529E\u6E05\u5355\u201D\u63D2\u4EF6\u52A0\u8F7D\u65B0\u7248\uFF1B\u5F85\u529E\u6570\u636E\u4FDD\u7559\u3002", 15e3);
-          }, resolve).open();
-        });
+        new UpdateModal(plugin.app, release, plugin.manifest.version).open();
       } catch (e) {
         new import_obsidian.Notice("\u68C0\u67E5\u66F4\u65B0\u5931\u8D25\uFF1A" + String(e), 1e4);
       } finally {
@@ -144,41 +88,24 @@ function registerUpdateCommand(plugin, ready) {
   } });
 }
 var UpdateModal = class extends import_obsidian.Modal {
-  constructor(app, release, current, install, finish) {
+  constructor(app, release, current) {
     super(app);
     __publicField(this, "release", release);
     __publicField(this, "current", current);
-    __publicField(this, "install", install);
-    __publicField(this, "finish", finish);
-    __publicField(this, "installing", false);
-  }
-  close() {
-    if (!this.installing) super.close();
   }
   onOpen() {
     this.setTitle("\u5F85\u529E\u6E05\u5355\u53D1\u73B0\u65B0\u7248\u672C");
     this.contentEl.createEl("p", { text: this.current + " \u2192 " + this.release.version });
     this.contentEl.createEl("p", { text: this.release.notes || "\u4F5C\u8005\u672A\u63D0\u4F9B\u66F4\u65B0\u8BF4\u660E\u3002" });
-    this.contentEl.createEl("p", { text: "\u786E\u8BA4\u540E\u4E0B\u8F7D\u6821\u9A8C\u7A0B\u5E8F\u3001\u5907\u4EFD\u5E76\u66F4\u65B0\u4E09\u4E2A\u63D2\u4EF6\u6587\u4EF6\uFF1B\u4E0D\u4F1A\u8986\u76D6data.json\u3002\u5B89\u88C5\u540E\u9700\u8981\u5173\u95ED\u518D\u5F00\u542F\u63D2\u4EF6\u3002" });
-    const error = this.contentEl.createEl("p", { attr: { role: "alert" } }), actions = this.contentEl.createDiv({ cls: "modal-button-container" }), cancel = actions.createEl("button", { text: "\u6682\u4E0D\u66F4\u65B0" }), install = actions.createEl("button", { text: "\u786E\u8BA4\u66F4\u65B0", cls: "mod-cta" });
+    this.contentEl.createEl("p", { text: "\u63D2\u4EF6\u4E0D\u4F1A\u81EA\u884C\u66FF\u6362\u7A0B\u5E8F\u6587\u4EF6\u3002\u8BF7\u5728\u6253\u5F00\u7684\u9875\u9762\u4E0B\u8F7D\u65B0\u7248\uFF0C\u6216\u901A\u8FC7 Obsidian \u7684\u793E\u533A\u63D2\u4EF6\u66F4\u65B0\uFF1Bdata.json \u4F1A\u4FDD\u7559\u3002" });
+    const actions = this.contentEl.createDiv({ cls: "modal-button-container" }), cancel = actions.createEl("button", { text: "\u6682\u4E0D\u66F4\u65B0" }), open = actions.createEl("button", { text: "\u6253\u5F00\u4E0B\u8F7D\u9875\u9762", cls: "mod-cta" });
     cancel.onclick = () => this.close();
-    install.onclick = () => {
-      this.installing = true;
-      cancel.disabled = install.disabled = true;
-      install.textContent = "\u6B63\u5728\u66F4\u65B0\u2026";
-      void this.install().then(() => {
-        this.installing = false;
-        this.close();
-      }, (e) => {
-        this.installing = false;
-        error.textContent = String(e);
-        cancel.disabled = install.disabled = false;
-        install.textContent = "\u91CD\u8BD5\u66F4\u65B0";
-      });
+    open.onclick = () => {
+      window.open(this.release.url);
+      this.close();
     };
   }
   onClose() {
-    this.finish();
     this.contentEl.empty();
   }
 };
@@ -222,18 +149,10 @@ function bindGroupEditor(root, c, group, close) {
 }
 
 // src/core/model.ts
-var DEFAULT_CONFIG = {
-  timezone: "Asia/Shanghai",
-  inbox: "\u6211\u505A\u4E86\u4EC0\u4E48",
-  completed: "completed",
+var FOLDER_CONFIG = {
   fallback: "processing",
-  cap: 5,
-  checklistLimit: 10,
-  ignore: ["kanban/", ".obsidian/", "templater/", ".trash/", "English/review/", "English/daily output/"],
-  columnMap: { "AI learning/": "AI", "English/": "english", "\u8BFE\u7A0B/\u82F1\u8BED/": "english", "thai/": "thai", "spainish/": "thai", "lessons/google lesson assignment/": "google lesson assignment", "lessons/research/": "research", "lessons/": "\u8BFE\u7A0B" },
-  protectedColumns: ["research"]
+  columnMap: { "AI learning/": "AI", "English/": "english", "\u8BFE\u7A0B/\u82F1\u8BED/": "english", "thai/": "thai", "spainish/": "thai", "lessons/google lesson assignment/": "google lesson assignment", "lessons/research/": "research", "lessons/": "\u8BFE\u7A0B" }
 };
-var emptyState = () => ({ schemaVersion: 3, notes: [], observations: [], receipts: [], completions: [], operations: [], successfulRuns: [], taskRegistry: [] });
 function fingerprint(text) {
   let h = 2166136261;
   for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
@@ -351,7 +270,7 @@ function classify(path, columns, config) {
     if (match) return match;
   }
   if (columns.includes(config.fallback)) return config.fallback;
-  throw new Error("\u7F3A\u5C11\u76EE\u6807\u5217\u548C processing \u515C\u5E95\u5217\uFF0C\u8BF7\u786E\u8BA4\u770B\u677F\u7ED3\u6784\u3002");
+  throw new Error("\u7F3A\u5C11\u6587\u4EF6\u5939\u5206\u7C7B\u914D\u7F6E\u3002");
 }
 
 // src/core/source-task-delete.ts
@@ -524,12 +443,12 @@ function deadlineHint(task) {
 
 // src/core/modules.ts
 var INBOX_MODULE = "manual-inbox";
-function moduleForPath(path, config = DEFAULT_CONFIG) {
+function moduleForPath(path, config = FOLDER_CONFIG) {
   if (path === "\u624B\u52A8\u5F85\u529E") return "\u624B\u52A8\u5F85\u529E";
   return classify(path, [.../* @__PURE__ */ new Set([...Object.values(config.columnMap), config.fallback])], config);
 }
 var sourceModuleId = (name) => "source:" + tagKey(name);
-function moduleCatalog(state, manuals = [], hidden2 = [], config = DEFAULT_CONFIG, sourceNames = {}) {
+function moduleCatalog(state, manuals = [], hidden2 = [], config = FOLDER_CONFIG, sourceNames = {}) {
   const labels = [.../* @__PURE__ */ new Set([...Object.values(config.columnMap), config.fallback, ...state.notes.filter((n) => n.id !== "note-manual-tasks").map((n) => moduleForPath(n.path, config))])];
   const source = labels.map((original) => {
     const id2 = sourceModuleId(original);
@@ -537,7 +456,7 @@ function moduleCatalog(state, manuals = [], hidden2 = [], config = DEFAULT_CONFI
   });
   return [...source, ...manuals.filter((m) => !m.deletedAt).map((m) => ({ ...m, kind: "manual", hidden: false }))];
 }
-function moduleForTask(task, noteId, state, catalog, manuals = [], config = DEFAULT_CONFIG) {
+function moduleForTask(task, noteId, state, catalog, manuals = [], config = FOLDER_CONFIG) {
   const override = task?.moduleIds?.[0];
   if (override) {
     const active = catalog.find((m) => m.id === override);
@@ -705,6 +624,13 @@ function bindTaskEditor(root, c, task, close, onDeleted) {
     if (task && c.taskModule(task).id === module2.id) option2.selected = true;
     moduleSelect.append(option2);
   }
+  if (!task) {
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "\u6309\u6807\u7B7E\u81EA\u52A8\u5F52\u7C7B";
+    moduleSelect.prepend(auto);
+    moduleSelect.value = "";
+  }
   moduleLabel.append(moduleSelect);
   form.querySelector(".task-group-field").before(moduleLabel);
   const syncGroup = () => {
@@ -810,56 +736,19 @@ function folderCandidates(tasks, notes) {
   return result;
 }
 
+// src/application/workspace-types.ts
+var emptyWorkspace = () => ({ schemaVersion: 7, taskGroups: [], groupDecisions: {}, manualModules: [], hiddenModules: [], sourceModuleNames: {}, state: { schemaVersion: 3, notes: [], observations: [], receipts: [], completions: [] }, tasks: [], decisions: {}, deletedNotes: [] });
+
 // src/core/scheduler.ts
 function localDate(at) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
 }
 
-// src/core/task-revisions.ts
-function extractTaskRevision(note, previous, previousText) {
-  if (previousText === note.text) return previous.map((t) => ({ ...t }));
-  const next = extractTasks(note, previous);
-  if (previousText === void 0) return next;
-  const before = previousText.split(/\r?\n/), after = note.text.split(/\r?\n/);
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
-  let oldEnd = before.length, newEnd = after.length;
-  while (oldEnd > start && newEnd > start && before[oldEnd - 1] === after[newEnd - 1]) {
-    oldEnd--;
-    newEnd--;
-  }
-  const oldChanged = previous.filter((t) => t.line >= start && t.line < oldEnd);
-  for (const old of oldChanged) {
-    const line = old.line;
-    if (!old.blockId && line < newEnd && /^\s*[-*+]\s+\[[ xX]\]\s*$/.test(after[line] ?? "")) {
-      next.push({ ...old, text: "", line });
-    }
-  }
-  const newChanged = next.filter((t) => t.line >= start && t.line < newEnd);
-  const existingIds = new Set(previous.map((t) => t.id)), used = new Set(next.filter((t) => existingIds.has(t.id)).map((t) => t.id));
-  const norm2 = (s) => s.trim().replace(/\s+/g, " ");
-  for (const candidate of newChanged) {
-    if (existingIds.has(candidate.id) || candidate.blockId) continue;
-    const old = oldEnd - start === newEnd - start ? oldChanged.find((t) => t.line === candidate.line) : oldChanged.length === 1 && newChanged.length === 1 ? oldChanged[0] : void 0;
-    if (!old || old.blockId || used.has(old.id)) continue;
-    if (previous.filter((t) => norm2(t.text) === norm2(old.text)).length !== 1 || next.filter((t) => norm2(t.text) === norm2(candidate.text)).length !== 1) continue;
-    candidate.id = old.id;
-    candidate.ambiguous = old.ambiguous;
-    used.add(old.id);
-  }
-  return next.sort((a, b) => a.line - b.line);
-}
-
-// src/core/observations.ts
-function observeNote(state, noteId, date) {
-  if (!state.observations.some((o) => o.noteId === noteId && o.date === date)) state.observations.push({ noteId, date });
-}
-
-// src/application/workspace.ts
-var emptyWorkspace = () => ({ schemaVersion: 7, taskGroups: [], groupDecisions: {}, manualModules: [], hiddenModules: [], sourceModuleNames: {}, state: emptyState(), tasks: [], decisions: {}, deletedNotes: [] });
+// src/application/workspace-schema.ts
 var validDate = (s) => typeof s === "string" && Number.isFinite(Date.parse(s));
 var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-function validateWorkspace(raw) {
+function validateWorkspace(rawInput) {
+  const raw = structuredClone(rawInput);
   if (!object(raw) || (typeof raw.schemaVersion !== "number" || ![2, 3, 4, 5, 6, 7].includes(raw.schemaVersion)) || !object(raw.state) || raw.state.schemaVersion !== (raw.schemaVersion === 2 ? 1 : raw.schemaVersion === 7 ? 3 : 2) || !Array.isArray(raw.tasks) || !object(raw.decisions) || !Array.isArray(raw.deletedNotes)) throw new Error("\u4EFB\u52A1\u6570\u636E\u683C\u5F0F\u4E0D\u53D7\u652F\u6301\uFF1B\u539F\u6570\u636E\u672A\u8986\u76D6\u3002");
   const s = raw.state;
   if (Array.isArray(raw.manualModules)) {
@@ -872,7 +761,7 @@ function validateWorkspace(raw) {
     if (unique.size !== raw.manualModules.length) raw.manualModules = [...unique.values()];
   }
   if (raw.schemaVersion !== 2 && "activities" in s) throw new Error("\u5F53\u524D\u4EFB\u52A1\u683C\u5F0F\u4E0D\u63A5\u53D7\u5DF2\u79FB\u9664\u7684\u8282\u70B9\u6570\u636E\u3002");
-  for (const k of ["notes", raw.schemaVersion === 2 ? "activities" : "observations", "receipts", "completions", "operations", "successfulRuns", "taskRegistry"]) if (!Array.isArray(s[k])) throw new Error("\u4EFB\u52A1\u6570\u636E\u4E0D\u5B8C\u6574\uFF1B\u539F\u6570\u636E\u672A\u8986\u76D6\u3002");
+  for (const k of ["notes", raw.schemaVersion === 2 ? "activities" : "observations", "receipts", "completions"]) if (!Array.isArray(s[k])) throw new Error("\u4EFB\u52A1\u6570\u636E\u4E0D\u5B8C\u6574\uFF1B\u539F\u6570\u636E\u672A\u8986\u76D6\u3002");
   const notes = s.notes, ids = /* @__PURE__ */ new Set(), paths = /* @__PURE__ */ new Set();
   for (const n of notes) {
     if (!object(n) || typeof n.id !== "string" || typeof n.path !== "string" || typeof n.text !== "string" || !Number.isInteger(n.version) || ids.has(n.id)) throw new Error("\u7B14\u8BB0\u8EAB\u4EFD\u6570\u636E\u635F\u574F\u3002");
@@ -904,7 +793,7 @@ function validateWorkspace(raw) {
   });
   for (const [key, value] of Object.entries(raw.decisions)) if (!ids.has(key) || !["allow", "skip"].includes(String(value))) throw new Error("\u5BFC\u5165\u9009\u62E9\u635F\u574F\u3002");
   if (raw.deletedNotes.some((n) => typeof n !== "string" || !ids.has(n))) throw new Error("\u6765\u6E90\u72B6\u6001\u635F\u574F\u3002");
-  const result = structuredClone(raw);
+  const result = raw;
   if (!object(result.sourceModuleNames)) result.sourceModuleNames = {};
   if (raw.schemaVersion === 2) {
     const state = result.state, seen = /* @__PURE__ */ new Set();
@@ -916,7 +805,6 @@ function validateWorkspace(raw) {
     });
     delete state.activities;
     state.schemaVersion = 2;
-    result.schemaVersion = 3;
   }
   if (raw.schemaVersion >= 5) {
     if (!Array.isArray(raw.manualModules) || !Array.isArray(raw.hiddenModules)) throw new Error("\u6A21\u5757\u6570\u636E\u4E0D\u5B8C\u6574\u3002");
@@ -965,34 +853,295 @@ function validateWorkspace(raw) {
     result.groupDecisions = {};
   }
   if (raw.schemaVersion === 7 && "sessions" in s) throw new Error("\u5F53\u524D\u6570\u636E\u683C\u5F0F\u4E0D\u63A5\u53D7\u5DF2\u79FB\u9664\u7684\u65F6\u957F\u5B57\u6BB5\u3002");
-  delete result.state.sessions;
-  result.state.schemaVersion = 3;
+  const legacy = result.state;
+  delete legacy.sessions;
+  delete legacy.activities;
+  delete legacy.operations;
+  delete legacy.successfulRuns;
+  delete legacy.taskRegistry;
+  legacy.schemaVersion = 3;
   result.schemaVersion = 7;
   return result;
 }
-var WorkspaceController = class {
-  constructor(source, clock, store, confirm, raw = null, deleteSource, confirmGroup, writeSourceCheck) {
+
+// src/core/task-revisions.ts
+function extractTaskRevision(note, previous, previousText) {
+  if (previousText === note.text) return previous.map((t) => ({ ...t }));
+  const next = extractTasks(note, previous);
+  if (previousText === void 0) return next;
+  const before = previousText.split(/\r?\n/), after = note.text.split(/\r?\n/);
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let oldEnd = before.length, newEnd = after.length;
+  while (oldEnd > start && newEnd > start && before[oldEnd - 1] === after[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  const oldChanged = previous.filter((t) => t.line >= start && t.line < oldEnd);
+  for (const old of oldChanged) {
+    const line = old.line;
+    if (!old.blockId && line < newEnd && /^\s*[-*+]\s+\[[ xX]\]\s*$/.test(after[line] ?? "")) {
+      next.push({ ...old, text: "", line });
+    }
+  }
+  const newChanged = next.filter((t) => t.line >= start && t.line < newEnd);
+  const existingIds = new Set(previous.map((t) => t.id)), used = new Set(next.filter((t) => existingIds.has(t.id)).map((t) => t.id));
+  const norm2 = (s) => s.trim().replace(/\s+/g, " ");
+  for (const candidate of newChanged) {
+    if (existingIds.has(candidate.id) || candidate.blockId) continue;
+    const old = oldEnd - start === newEnd - start ? oldChanged.find((t) => t.line === candidate.line) : oldChanged.length === 1 && newChanged.length === 1 ? oldChanged[0] : void 0;
+    if (!old || old.blockId || used.has(old.id)) continue;
+    if (previous.filter((t) => norm2(t.text) === norm2(old.text)).length !== 1 || next.filter((t) => norm2(t.text) === norm2(candidate.text)).length !== 1) continue;
+    candidate.id = old.id;
+    candidate.ambiguous = old.ambiguous;
+    used.add(old.id);
+  }
+  return next.sort((a, b) => a.line - b.line);
+}
+
+// src/core/observations.ts
+function observeNote(state, noteId, date) {
+  if (!state.observations.some((o) => o.noteId === noteId && o.date === date)) state.observations.push({ noteId, date });
+}
+
+// src/application/source-collector.ts
+var SourceCollector = class {
+  constructor(host, source, clock, confirm) {
+    __publicField(this, "host", host);
     __publicField(this, "source", source);
     __publicField(this, "clock", clock);
-    __publicField(this, "store", store);
     __publicField(this, "confirm", confirm);
-    __publicField(this, "deleteSource", deleteSource);
-    __publicField(this, "confirmGroup", confirmGroup);
-    __publicField(this, "writeSourceCheck", writeSourceCheck);
-    __publicField(this, "data");
     __publicField(this, "observed", /* @__PURE__ */ new Map());
-    __publicField(this, "storageError", "");
     __publicField(this, "identities", /* @__PURE__ */ new WeakMap());
     __publicField(this, "generations", /* @__PURE__ */ new WeakMap());
     __publicField(this, "candidates", /* @__PURE__ */ new Map());
-    __publicField(this, "listeners", /* @__PURE__ */ new Set());
     __publicField(this, "imports", /* @__PURE__ */ new Map());
+  }
+  get data() {
+    return this.host.data;
+  }
+  get state() {
+    return this.host.state;
+  }
+  get tasks() {
+    return this.host.tasks;
+  }
+  allowed(file) {
+    return file.extension === "md" && file.stat.size <= 1e6 && ![".obsidian/", ".trash/", "kanban/"].some((p) => file.path.startsWith(p));
+  }
+  known(file) {
+    const key = this.identities.get(file);
+    return key ? this.observed.get(key) : void 0;
+  }
+  register(file) {
+    let key = this.identities.get(file);
+    if (!key) {
+      key = this.state.notes.find((n2) => n2.path === file.path && !this.data.deletedNotes.includes(n2.id))?.id ?? id("note");
+      this.identities.set(file, key);
+    }
+    let n = this.observed.get(key);
+    if (!n) {
+      const stored = this.state.notes.find((n2) => n2.id === key);
+      n = { id: key, path: file.path, text: "", version: stored?.version ?? 0, indexed: false, dirty: false };
+      this.observed.set(key, n);
+      if (!stored) this.state.notes.push({ id: key, path: file.path, text: "", version: 0 });
+    }
+    return n;
+  }
+  receive(n, text, indexed, dirty = false) {
+    const previous = this.candidates.get(n.id), oldText = previous ? n.text : void 0;
+    n.text = text;
+    n.indexed = indexed;
+    n.dirty = dirty;
+    n.version++;
+    delete n.error;
+    const stored = this.state.notes.find((s) => s.id === n.id);
+    stored.path = n.path;
+    stored.version = n.version;
+    stored.text = text;
+    this.candidates.set(n.id, extractTaskRevision(stored, previous ?? this.data.tasks.filter((t) => t.noteId === n.id && t.origin !== "manual"), oldText));
+    this.host.emit();
+    if (indexed && !dirty) void this.collect(n.id).catch((error) => {
+      n.error = error instanceof Error ? error.message : String(error);
+      this.host.emit();
+    });
+  }
+  async ingest(file, recordVisit) {
+    if (this.host.isDisposed() || !this.allowed(file)) return;
+    const n = this.register(file), generation = (this.generations.get(file) ?? 0) + 1;
+    this.generations.set(file, generation);
+    if (recordVisit) {
+      observeNote(this.state, n.id, localDate(this.clock.now()));
+      this.host.save();
+      this.host.emit();
+    }
+    try {
+      const packet = await this.source.read(file);
+      if (this.host.isDisposed() || this.generations.get(file) !== generation) return;
+      if (packet.text.length > 1e6) throw new Error("\u6587\u4EF6\u8D85\u8FC7 1MB \u5BFC\u5165\u4E0A\u9650\u3002");
+      if (!n.dirty || n.text === packet.text) this.receive(n, packet.text, packet.indexed);
+    } catch (error) {
+      if (!this.host.isDisposed() && this.generations.get(file) === generation) {
+        n.error = error instanceof Error ? error.message : String(error);
+        this.host.emit();
+      }
+    }
+    await this.imports.get(n.id);
+  }
+  async open(file) {
+    await this.ingest(file, true);
+  }
+  async refresh(file) {
+    await this.ingest(file, false);
+  }
+  edit(file, text) {
+    if (this.host.isDisposed() || !this.allowed(file) || text.length > 1e6) return;
+    const n = this.register(file), confirmed = n.indexed && n.text === text;
+    this.generations.set(file, (this.generations.get(file) ?? 0) + 1);
+    this.receive(n, text, confirmed, !confirmed);
+    observeNote(this.state, n.id, localDate(this.clock.now()));
+    this.host.save();
+    this.host.emit();
+  }
+  indexed(file, text) {
+    if (this.host.isDisposed() || !this.allowed(file) || text.length > 1e6) return;
+    const n = this.known(file);
+    if (!n) return;
+    this.generations.set(file, (this.generations.get(file) ?? 0) + 1);
+    if (n.dirty && n.text !== text) {
+      n.indexed = false;
+      this.host.emit();
+      return;
+    }
+    this.receive(n, text, true);
+  }
+  collect(noteId, force = false) {
+    const running = this.imports.get(noteId);
+    if (running) return running;
+    const work = Promise.resolve().then(async () => {
+      const n = this.observed.get(noteId);
+      if (this.host.isDisposed() || !n || !n.indexed || n.dirty) return;
+      let candidates = this.candidates.get(noteId) ?? [], pending = candidates.filter((t) => !t.done && t.text.trim() && !this.data.tasks.some((old) => old.id === t.id && old.deletedAt));
+      let completed = false;
+      const detectedAt = this.clock.now().toISOString();
+      for (const candidate of candidates) {
+        const existing = this.tasks.find((t) => t.id === candidate.id);
+        if (existing && !existing.done && candidate.done && !candidate.ambiguous) {
+          this.host.setCompletion(existing, true, detectedAt);
+          completed = true;
+        }
+      }
+      if (completed) {
+        await this.host.persist();
+        this.host.emit();
+      }
+      if (this.data.decisions[noteId] === "skip" && !force) return;
+      const hasNew = pending.some((t) => !this.tasks.some((existing) => existing.id === t.id));
+      if (pending.length > 5 && hasNew && this.data.decisions[noteId] !== "allow") {
+        const allow = await this.confirm({ noteId, path: n.path, count: pending.length });
+        if (this.host.isDisposed() || this.data.deletedNotes.includes(noteId)) return;
+        this.data.decisions[noteId] = allow ? "allow" : "skip";
+        this.host.save();
+        this.host.emit();
+        if (!allow) return;
+      }
+      if (this.host.isDisposed()) return;
+      candidates = this.candidates.get(noteId) ?? [];
+      const at = this.clock.now().toISOString(), added = [];
+      for (const candidate of candidates) {
+        const existing = this.data.tasks.find((t) => t.id === candidate.id);
+        if (existing?.deletedAt) continue;
+        if (!candidate.text.trim()) {
+          if (existing) existing.line = candidate.line;
+          continue;
+        }
+        if (existing) {
+          existing.text = candidate.text;
+          existing.line = candidate.line;
+          existing.ambiguous = candidate.ambiguous;
+          existing.sourceUnavailable = false;
+          existing.missingFromSource = false;
+          if (candidate.done && !candidate.ambiguous) this.host.setCompletion(existing, true, at);
+          continue;
+        }
+        if (candidate.done || candidate.ambiguous) continue;
+        const ghost = this.data.tasks.find((t) => t.noteId === noteId && t.origin !== "manual" && !t.deletedAt && !t.done && t.id !== candidate.id && t.text.trim() === candidate.text.trim() && !candidates.some((c) => c.id === t.id));
+        if (ghost) {
+          this.data.tasks = this.data.tasks.filter((t) => t !== ghost);
+          this.state.receipts = this.state.receipts.filter((r) => !r.taskIds.includes(ghost.id));
+        }
+        this.data.tasks.push({ ...candidate, done: false, collectedAt: at });
+        added.push(candidate.id);
+      }
+      for (const task of this.tasks.filter((t) => t.noteId === noteId)) if (!candidates.some((c) => c.id === task.id)) task.missingFromSource = true;
+      if (added.length) this.state.receipts.push({ id: id("receipt"), noteId, taskIds: added, at });
+      await this.host.persist();
+      this.host.emit();
+      void this.host.suggestTaskGroups().catch((error) => {
+        n.error = String(error);
+        this.host.emit();
+      });
+    }).finally(() => {
+      this.imports.delete(noteId);
+    });
+    this.imports.set(noteId, work);
+    void work.catch(() => {
+    });
+    return work;
+  }
+  renamed(file, oldPath) {
+    if (this.host.isDisposed()) return;
+    const stored = this.state.notes.find((n2) => n2.id === this.identities.get(file) || n2.path === oldPath);
+    if (!stored) return;
+    this.identities.set(file, stored.id);
+    stored.path = file.path;
+    const n = this.observed.get(stored.id);
+    if (n) n.path = file.path;
+    this.host.save();
+    this.host.emit();
+  }
+  deleted(file) {
+    if (this.host.isDisposed()) return;
+    const key = this.identities.get(file) ?? this.state.notes.find((n) => n.path === file.path)?.id;
+    if (!key) return;
+    this.generations.set(file, (this.generations.get(file) ?? 0) + 1);
+    this.observed.delete(key);
+    this.candidates.delete(key);
+    this.identities.delete(file);
+    if (!this.data.deletedNotes.includes(key)) this.data.deletedNotes.push(key);
+    for (const task of this.tasks.filter((t) => t.noteId === key)) task.sourceUnavailable = true;
+    this.host.save();
+    this.host.emit();
+  }
+  dispose() {
+    this.observed.clear();
+    this.candidates.clear();
+  }
+};
+
+// src/application/workspace.ts
+var validDate2 = (s) => typeof s === "string" && Number.isFinite(Date.parse(s));
+var WorkspaceController = class {
+  constructor(source, clock, store, confirm, raw = null, hooks = {}) {
+    __publicField(this, "clock", clock);
+    __publicField(this, "store", store);
+    __publicField(this, "hooks", hooks);
+    __publicField(this, "data");
+    __publicField(this, "storageError", "");
+    __publicField(this, "listeners", /* @__PURE__ */ new Set());
     __publicField(this, "saveTail", Promise.resolve());
+    __publicField(this, "saveLoop");
+    __publicField(this, "saveRequested", false);
     __publicField(this, "disposed", false);
     __publicField(this, "deletedSourceTasks", /* @__PURE__ */ new Set());
     __publicField(this, "groupPrompt");
+    __publicField(this, "moduleCache");
+    __publicField(this, "collector");
     this.data = raw === null ? emptyWorkspace() : validateWorkspace(raw);
-    this.syncRegistry();
+    this.collector = new SourceCollector(this, source, clock, confirm);
+  }
+  get observed() {
+    return this.collector.observed;
   }
   get groups() {
     return this.data.taskGroups.filter((g) => !g.deletedAt);
@@ -1006,11 +1155,14 @@ var WorkspaceController = class {
   now() {
     return this.clock.now();
   }
+  isDisposed() {
+    return this.disposed;
+  }
   get analyticsContext() {
     return { tasks: this.data.tasks, manualModules: this.data.manualModules, hiddenModules: this.data.hiddenModules, sourceModuleNames: this.data.sourceModuleNames };
   }
   get modules() {
-    return moduleCatalog(this.state, this.data.manualModules, this.data.hiddenModules, void 0, this.data.sourceModuleNames);
+    return this.moduleCache ??= moduleCatalog(this.state, this.data.manualModules, this.data.hiddenModules, void 0, this.data.sourceModuleNames);
   }
   taskModule(task) {
     return moduleForTask(task, task.noteId, this.state, this.modules, this.data.manualModules);
@@ -1036,54 +1188,46 @@ var WorkspaceController = class {
     return () => this.listeners.delete(fn);
   }
   emit() {
+    this.moduleCache = void 0;
     if (!this.disposed) for (const fn of this.listeners) fn();
-  }
-  syncRegistry() {
-    this.state.taskRegistry = this.tasks;
-  }
-  allowed(file) {
-    return file.extension === "md" && file.stat.size <= 1e6 && ![".obsidian/", ".trash/", "kanban/"].some((p) => file.path.startsWith(p));
-  }
-  known(file) {
-    const key = this.identities.get(file);
-    return key ? this.observed.get(key) : void 0;
-  }
-  register(file) {
-    let key = this.identities.get(file);
-    if (!key) {
-      key = this.state.notes.find((n2) => n2.path === file.path && !this.data.deletedNotes.includes(n2.id))?.id ?? id("note");
-      this.identities.set(file, key);
-    }
-    let n = this.observed.get(key);
-    if (!n) {
-      const stored = this.state.notes.find((n2) => n2.id === key);
-      n = { id: key, path: file.path, text: "", version: stored?.version ?? 0, indexed: false, dirty: false };
-      this.observed.set(key, n);
-      if (!stored) this.state.notes.push({ id: key, path: file.path, text: "", version: 0 });
-    }
-    return n;
   }
   snapshot() {
     const result = structuredClone(this.data);
     for (const note of result.state.notes) note.text = "";
-    result.state.taskRegistry = [];
     return result;
   }
   persist() {
-    const snapshot = this.snapshot();
-    const next = this.saveTail.catch(() => {
-    }).then(() => this.store.save(snapshot)).then(() => {
-      this.storageError = "";
-      this.emit();
-    }, (error) => {
-      this.storageError = "\u4FDD\u5B58\u5931\u8D25\uFF0C\u5F85\u529E\u5C1A\u672A\u5199\u5165\u78C1\u76D8\uFF1A" + (error instanceof Error ? error.message : String(error));
-      this.emit();
-      throw error;
+    this.saveRequested = true;
+    if (!this.saveLoop) {
+      const previous = this.saveTail;
+      const loop = Promise.resolve().then(() => this.flushSaves(previous));
+      this.saveLoop = loop;
+      this.saveTail = loop.catch(() => {
+      });
+      void loop.finally(() => {
+        if (this.saveLoop === loop) this.saveLoop = void 0;
+      }).catch(() => {
+      });
+    }
+    return this.saveLoop;
+  }
+  async flushSaves(previous) {
+    await previous.catch(() => {
     });
-    this.saveTail = next;
-    void next.catch(() => {
-    });
-    return next;
+    while (this.saveRequested) {
+      this.saveRequested = false;
+      const snapshot = this.snapshot();
+      try {
+        await this.store.save(snapshot);
+        this.storageError = "";
+        this.emit();
+      } catch (error) {
+        this.saveRequested = false;
+        this.storageError = "\u4FDD\u5B58\u5931\u8D25\uFF0C\u5F85\u529E\u5C1A\u672A\u5199\u5165\u78C1\u76D8\uFF1A" + (error instanceof Error ? error.message : String(error));
+        this.emit();
+        throw error;
+      }
+    }
   }
   save() {
     void this.persist().catch(() => {
@@ -1092,148 +1236,26 @@ var WorkspaceController = class {
   async ready() {
     await this.saveTail;
   }
-  receive(n, text, indexed, dirty = false) {
-    const previous = this.candidates.get(n.id);
-    const oldText = previous ? n.text : void 0;
-    n.text = text;
-    n.indexed = indexed;
-    n.dirty = dirty;
-    n.version++;
-    delete n.error;
-    const stored = this.state.notes.find((s) => s.id === n.id);
-    stored.path = n.path;
-    stored.version = n.version;
-    stored.text = text;
-    this.candidates.set(n.id, extractTaskRevision(stored, previous ?? this.data.tasks.filter((t) => t.noteId === n.id && t.origin !== "manual"), oldText));
-    this.emit();
-    if (indexed && !dirty) void this.collect(n.id).catch((error) => {
-      n.error = error instanceof Error ? error.message : String(error);
-      this.emit();
-    });
-  }
-  async ingest(file, recordVisit) {
-    if (this.disposed || !this.allowed(file)) return;
-    const n = this.register(file), generation = (this.generations.get(file) ?? 0) + 1;
-    this.generations.set(file, generation);
-    if (recordVisit) {
-      observeNote(this.state, n.id, localDate(this.clock.now()));
-      this.save();
-      this.emit();
-    }
-    try {
-      const packet = await this.source.read(file);
-      if (this.disposed || this.generations.get(file) !== generation) return;
-      if (packet.text.length > 1e6) throw new Error("\u6587\u4EF6\u8D85\u8FC7 1MB \u5BFC\u5165\u4E0A\u9650\u3002");
-      if (!n.dirty || n.text === packet.text) this.receive(n, packet.text, packet.indexed);
-    } catch (error) {
-      if (!this.disposed && this.generations.get(file) === generation) {
-        n.error = error instanceof Error ? error.message : String(error);
-        this.emit();
-      }
-    }
-    await this.imports.get(n.id);
-  }
   async open(file) {
-    await this.ingest(file, true);
+    await this.collector.open(file);
   }
   async refresh(file) {
-    await this.ingest(file, false);
+    await this.collector.refresh(file);
   }
   edit(file, text) {
-    if (this.disposed || !this.allowed(file) || text.length > 1e6) return;
-    const n = this.register(file), confirmed = n.indexed && n.text === text;
-    this.generations.set(file, (this.generations.get(file) ?? 0) + 1);
-    this.receive(n, text, confirmed, !confirmed);
-    observeNote(this.state, n.id, localDate(this.clock.now()));
-    this.save();
-    this.emit();
+    this.collector.edit(file, text);
   }
   indexed(file, text) {
-    if (this.disposed || !this.allowed(file) || text.length > 1e6) return;
-    const n = this.known(file);
-    if (!n) return;
-    this.generations.set(file, (this.generations.get(file) ?? 0) + 1);
-    if (n.dirty && n.text !== text) {
-      n.indexed = false;
-      this.emit();
-      return;
-    }
-    this.receive(n, text, true);
+    this.collector.indexed(file, text);
   }
   collect(noteId, force = false) {
-    const running = this.imports.get(noteId);
-    if (running) return running;
-    const work = Promise.resolve().then(async () => {
-      const n = this.observed.get(noteId);
-      if (this.disposed || !n || !n.indexed || n.dirty) return;
-      let candidates = this.candidates.get(noteId) ?? [], pending = candidates.filter((t) => !t.done && t.text.trim() && !this.data.tasks.some((old) => old.id === t.id && old.deletedAt));
-      let completed = false;
-      const detectedAt = this.clock.now().toISOString();
-      for (const candidate of candidates) {
-        const existing = this.tasks.find((t) => t.id === candidate.id);
-        if (existing && !existing.done && candidate.done && !candidate.ambiguous) {
-          this.setCompletion(existing, true, detectedAt);
-          completed = true;
-        }
-      }
-      if (completed) {
-        await this.persist();
-        this.emit();
-      }
-      if (this.data.decisions[noteId] === "skip" && !force) return;
-      const hasNew = pending.some((t) => !this.tasks.some((existing) => existing.id === t.id));
-      if (pending.length > 5 && hasNew && this.data.decisions[noteId] !== "allow") {
-        const allow = await this.confirm({ noteId, path: n.path, count: pending.length });
-        if (this.disposed || this.data.deletedNotes.includes(noteId)) return;
-        this.data.decisions[noteId] = allow ? "allow" : "skip";
-        this.save();
-        this.emit();
-        if (!allow) return;
-      }
-      if (this.disposed) return;
-      candidates = this.candidates.get(noteId) ?? [];
-      const at = this.clock.now().toISOString(), added = [];
-      for (const candidate of candidates) {
-        const existing = this.data.tasks.find((t) => t.id === candidate.id);
-        if (existing?.deletedAt) continue;
-        if (!candidate.text.trim()) {
-          if (existing) existing.line = candidate.line;
-          continue;
-        }
-        if (existing) {
-          existing.text = candidate.text;
-          existing.line = candidate.line;
-          existing.ambiguous = candidate.ambiguous;
-          existing.sourceUnavailable = false;
-          existing.missingFromSource = false;
-          if (candidate.done && !candidate.ambiguous) this.setCompletion(existing, true, at);
-          continue;
-        }
-        if (candidate.done || candidate.ambiguous) continue;
-        const ghost = this.data.tasks.find((t) => t.noteId === noteId && t.origin !== "manual" && !t.deletedAt && !t.done && t.id !== candidate.id && t.text.trim() === candidate.text.trim() && !candidates.some((c) => c.id === t.id));
-        if (ghost) {
-          this.data.tasks = this.data.tasks.filter((t) => t !== ghost);
-          this.state.receipts = this.state.receipts.filter((r) => !r.taskIds.includes(ghost.id));
-        }
-        this.data.tasks.push({ ...candidate, done: false, collectedAt: at });
-        added.push(candidate.id);
-      }
-      for (const task of this.tasks.filter((t) => t.noteId === noteId)) if (!candidates.some((c) => c.id === task.id)) task.missingFromSource = true;
-      if (added.length) this.state.receipts.push({ id: id("receipt"), noteId, taskIds: added, at });
-      this.syncRegistry();
-      await this.persist();
-      this.emit();
-      void this.suggestTaskGroups().catch((error) => {
-        n.error = String(error);
-        this.emit();
-      });
-    }).finally(() => {
-      this.imports.delete(noteId);
-    });
-    this.imports.set(noteId, work);
-    void work.catch(() => {
-    });
-    return work;
+    return this.collector.collect(noteId, force);
+  }
+  renamed(file, oldPath) {
+    this.collector.renamed(file, oldPath);
+  }
+  deleted(file) {
+    this.collector.deleted(file);
   }
   async createTask(text, taskId = id("task-manual"), options = {}) {
     if (this.disposed) throw new Error("\u63D2\u4EF6\u5DF2\u5173\u95ED\u3002");
@@ -1251,7 +1273,6 @@ var WorkspaceController = class {
     const at = this.clock.now().toISOString();
     this.data.tasks.push({ id: taskId, noteId, text: value, line: 0, done: false, ambiguous: false, collectedAt: at, origin: "manual", ...details, moduleIds, groupId: options.newGroupName ? this.ensureTaskGroup(options.newGroupName).id : details.groupId });
     this.state.receipts.push({ id: id("receipt"), noteId, taskIds: [taskId], at });
-    this.syncRegistry();
     this.emit();
     await this.persist();
     return taskId;
@@ -1265,7 +1286,7 @@ var WorkspaceController = class {
   taskDetails(options, task) {
     const dueAt = options.dueAt === void 0 ? task?.dueAt : options.dueAt ?? void 0;
     const reminder = options.reminder === void 0 ? options.dueAt === null ? void 0 : task?.reminder : options.reminder ?? void 0;
-    if (dueAt !== void 0 && (!validDate(dueAt) || !/[Tt].*(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt))) throw new Error("\u622A\u6B62\u65F6\u95F4\u9700\u8981\u5B8C\u6574\u65E5\u671F\u3001\u65F6\u95F4\u548C\u65F6\u533A\u3002");
+    if (dueAt !== void 0 && (!validDate2(dueAt) || !/[Tt].*(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt))) throw new Error("\u622A\u6B62\u65F6\u95F4\u9700\u8981\u5B8C\u6574\u65E5\u671F\u3001\u65F6\u95F4\u548C\u65F6\u533A\u3002");
     if (reminder && (!dueAt || !validReminder(reminder))) throw new Error("\u5148\u8BBE\u7F6E\u622A\u6B62\u65F6\u95F4\uFF0C\u518D\u586B\u5199\u975E\u8D1F\u7684\u5929\u6216\u5C0F\u65F6\u63D0\u9192\u3002");
     if (options.newGroupName !== void 0) this.validGroupName(options.newGroupName);
     if (options.newGroupName && options.groupId) throw new Error("\u8BF7\u9009\u62E9\u5DF2\u6709\u5206\u7EC4\u6216\u521B\u5EFA\u65B0\u5206\u7EC4\u3002");
@@ -1287,6 +1308,7 @@ var WorkspaceController = class {
         inbox = { id: INBOX_MODULE, name: "\u624B\u52A8\u5F85\u529E", aliases: [], createdAt: this.clock.now().toISOString() };
         this.data.manualModules.push(inbox);
       } else delete inbox.deletedAt;
+      this.moduleCache = void 0;
       return [INBOX_MODULE];
     }
     return tags.map((tag) => {
@@ -1296,6 +1318,7 @@ var WorkspaceController = class {
         const old = this.data.manualModules.findIndex((v) => v.id === m.id);
         if (old >= 0) this.data.manualModules[old] = m;
         else this.data.manualModules.push(m);
+        this.moduleCache = void 0;
         module2 = { ...m, kind: "manual", hidden: false };
       }
       this.data.hiddenModules = this.data.hiddenModules.filter((k) => k !== module2.id);
@@ -1366,7 +1389,7 @@ var WorkspaceController = class {
   }
   suggestTaskGroups() {
     if (this.groupPrompt) return this.groupPrompt;
-    if (!this.confirmGroup || this.disposed) return Promise.resolve();
+    if (!this.hooks.confirmGroup || this.disposed) return Promise.resolve();
     const work = Promise.resolve().then(async () => {
       for (const [folder] of folderCandidates(this.tasks, this.state.notes)) {
         if (this.disposed) return;
@@ -1382,7 +1405,7 @@ var WorkspaceController = class {
           continue;
         }
         if (members.length <= 3 || this.data.groupDecisions[folder] === "skip") continue;
-        const allow = await this.confirmGroup({ folder, count: members.length });
+        const allow = await this.hooks.confirmGroup({ folder, count: members.length });
         if (this.disposed) return;
         this.data.groupDecisions[folder] = allow ? "allow" : "skip";
         members = (folderCandidates(this.tasks, this.state.notes).get(folder) ?? []).filter((t) => !t.sourceUnavailable);
@@ -1459,7 +1482,6 @@ var WorkspaceController = class {
     for (const t of this.tasks) if (this.taskInModule(t, moduleId)) t.moduleIds = [INBOX_MODULE];
     if (module2.kind === "manual") this.data.manualModules.find((m) => m.id === moduleId).deletedAt ??= at;
     else if (!this.data.hiddenModules.includes(moduleId)) this.data.hiddenModules.push(moduleId);
-    this.syncRegistry();
     this.emit();
     await this.persist();
   }
@@ -1475,13 +1497,12 @@ var WorkspaceController = class {
     if (!task) return;
     if (task.origin !== "manual" && !task.sourceUnavailable) {
       const path = this.state.notes.find((n) => n.id === task.noteId)?.path;
-      if (path && this.deleteSource && !this.deletedSourceTasks.has(taskId)) {
-        await this.deleteSource(task, path);
+      if (path && this.hooks.deleteSource && !this.deletedSourceTasks.has(taskId)) {
+        await this.hooks.deleteSource(task, path);
         this.deletedSourceTasks.add(taskId);
       }
     }
     task.deletedAt ??= this.clock.now().toISOString();
-    this.syncRegistry();
     this.emit();
     await this.persist();
   }
@@ -1490,7 +1511,6 @@ var WorkspaceController = class {
     const task = this.data.tasks.find((t) => t.id === taskId);
     if (!task) return;
     delete task.deletedAt;
-    this.syncRegistry();
     this.emit();
     await this.persist();
   }
@@ -1501,11 +1521,11 @@ var WorkspaceController = class {
     this.setCompletion(task, done, this.clock.now().toISOString());
     this.emit();
     await this.persist();
-    if (done !== void 0 && task.origin !== "manual" && !task.sourceUnavailable && !task.missingFromSource && this.writeSourceCheck) {
+    if (task.origin !== "manual" && !task.sourceUnavailable && !task.missingFromSource && this.hooks.writeSourceCheck) {
       const path = this.state.notes.find((n) => n.id === task.noteId)?.path;
       if (path) {
         try {
-          await this.writeSourceCheck(task, path, done);
+          await this.hooks.writeSourceCheck(task, path, done);
         } catch {
         }
       }
@@ -1519,37 +1539,12 @@ var WorkspaceController = class {
       this.state.completions.push({ taskId: task.id, noteId: task.noteId, at });
     } else delete task.completedAt;
   }
-  renamed(file, oldPath) {
-    if (this.disposed) return;
-    const stored = this.state.notes.find((n2) => n2.id === this.identities.get(file) || n2.path === oldPath);
-    if (!stored) return;
-    this.identities.set(file, stored.id);
-    stored.path = file.path;
-    const n = this.observed.get(stored.id);
-    if (n) n.path = file.path;
-    this.save();
-    this.emit();
-  }
-  deleted(file) {
-    if (this.disposed) return;
-    const key = this.identities.get(file) ?? this.state.notes.find((n) => n.path === file.path)?.id;
-    if (!key) return;
-    this.generations.set(file, (this.generations.get(file) ?? 0) + 1);
-    this.observed.delete(key);
-    this.candidates.delete(key);
-    this.identities.delete(file);
-    if (!this.data.deletedNotes.includes(key)) this.data.deletedNotes.push(key);
-    for (const task of this.tasks.filter((t) => t.noteId === key)) task.sourceUnavailable = true;
-    this.save();
-    this.emit();
-  }
   async dispose() {
     if (this.disposed) return;
     this.disposed = true;
     this.listeners.clear();
     await this.persist();
-    this.observed.clear();
-    this.candidates.clear();
+    this.collector.dispose();
   }
 };
 
@@ -3794,10 +3789,13 @@ function renderTasks(c, filter, href, expanded = /* @__PURE__ */ new Set(), view
     const group = tasks.filter((task) => task.noteId === t.noteId && !task.groupId && (filter === "done" || !task.dueAt)), unavailable = c.data.deletedNotes.includes(t.noteId);
     return `<li class="task-file-container"><details class="task-file-group" data-task-group="${escapeHtml(t.noteId)}" ${expanded.has(t.noteId) ? "open" : ""}><summary><span class="task-file-title" title="${escapeHtml(c.state.notes.find((n) => n.id === t.noteId)?.path ?? "")}">${escapeHtml(c.title(t.noteId))}</span><span class="task-file-count">${group.length} \u6761</span><svg class="task-file-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>${unavailable ? '<span class="source-unavailable">\u6765\u6E90\u4E0D\u53EF\u7528</span>' : fileLink(t.noteId, 0, true, true)}</summary><ul class="task-list readonly-tasks task-file-children">${group.map((task) => item(task, true)).join("")}</ul></details></li>`;
   }).join("");
-  if (view === "project") rows = `<li class="module-board-row"><div class="module-board">${c.modules.filter((m) => !m.hidden).map((module2) => {
-    const members = tasks.filter((t) => c.taskInModule(t, module2.id));
-    return `<section class="module-lane" data-module-lane="${escapeHtml(module2.id)}"><h3><button data-action="module-menu" data-module-id="${escapeHtml(module2.id)}">${escapeHtml(module2.name)}</button><span>${members.length}</span></h3><ul class="module-drop-list" data-module-drop="${escapeHtml(module2.id)}">${members.map((t) => item(t)).join("")}</ul></section>`;
-  }).join("")}</div></li>`;
+  if (view === "project") {
+    const primary = new Map(tasks.map((t) => [t.id, c.taskModule(t).id]));
+    rows = `<li class="module-board-row"><div class="module-board">${c.modules.filter((m) => !m.hidden).map((module2) => {
+      const members = tasks.filter((t) => primary.get(t.id) === module2.id);
+      return `<section class="module-lane" data-module-lane="${escapeHtml(module2.id)}"><h3><button data-action="module-menu" data-module-id="${escapeHtml(module2.id)}">${escapeHtml(module2.name)}</button><span>${members.length}</span></h3><ul class="module-drop-list" data-module-drop="${escapeHtml(module2.id)}">${members.map((t) => item(t)).join("")}</ul></section>`;
+    }).join("")}</div></li>`;
+  }
   const tabs = [["today", "\u4ECA\u5929"], ["project", "\u9879\u76EE"]];
   return `<div class="task-create-surface" data-task-surface data-task-view="${view}"><nav class="task-view-tabs" aria-label="\u5F85\u529E\u89C6\u56FE">${tabs.map(([id2, label]) => `<div class="task-view-target"><button data-action="task-view" data-view="${id2}" aria-current="${view === id2 ? "page" : "false"}">${label}</button>${id2 === "project" ? "" : `<ul class="task-horizon-drop" data-horizon-drop="${id2}" aria-label="\u62D6\u5230${label}"></ul>`}</div>`).join("")}</nav>${moduleId ? `<div class="module-task-filter"><span>\u6B63\u5728\u67E5\u770B\uFF1A${escapeHtml(c.modules.find((m) => m.id === moduleId)?.name ?? "\u6A21\u5757")}</span><button type="button" data-action="clear-module">\u67E5\u770B\u5168\u90E8</button></div>` : ""}<nav class="task-filters" aria-label="\u4EFB\u52A1\u72B6\u6001"><button data-action="filter" data-filter="pending" aria-pressed="${filter === "pending"}">\u5F85\u529E ${c.pending.length}</button><button data-action="filter" data-filter="done" aria-pressed="${filter === "done"}">\u5DF2\u5B8C\u6210 ${c.tasks.length - c.pending.length}</button></nav><div class="task-group-toolbar"><button type="button" data-action="new-module">\uFF0B \u6A21\u5757</button>${c.groups.filter((g) => !customRendered.has(g.id)).map((g) => `<button type="button" data-action="task-group-menu" data-group="${escapeHtml(g.id)}">${escapeHtml(g.name)}</button>`).join("")}</div><ul class="task-list readonly-tasks" data-task-source>${rows || `<li class="empty">${filter === "done" ? "\u5F53\u524D\u89C6\u56FE\u8FD8\u6CA1\u6709\u5DF2\u5B8C\u6210\u4EFB\u52A1\u3002" : "\u5F53\u524D\u89C6\u56FE\u6CA1\u6709\u5F85\u529E\u3002"}</li>`}</ul><button class="task-create-button" data-action="new-task"><span aria-hidden="true">\uFF0B</span><span>\u5199\u4E0B\u4E00\u4E2A\u5F85\u529E</span></button><div class="task-blank-area" aria-hidden="true"></div></div>`;
 }
@@ -3820,9 +3818,9 @@ function bindModuleSortables(root, c) {
 }
 
 // src/core/analytics.ts
-function dailyStats(state, date, config = DEFAULT_CONFIG, context = {}) {
+function dailyStats(state, date, config = FOLDER_CONFIG, context = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) throw new Error("\u65E5\u671F\u683C\u5F0F\u4E0D\u6B63\u786E\u3002");
-  const completed = state.completions.filter((e) => localDate(e.at) === date), receipts = state.receipts.filter((r) => localDate(r.at) === date), tasks = context.tasks ?? state.taskRegistry, visible = tasks.filter((t) => !t.deletedAt), catalog = moduleCatalog(state, context.manualModules, context.hiddenModules, config, context.sourceModuleNames), byId = new Map(tasks.map((t) => [t.id, t]));
+  const completed = state.completions.filter((e) => localDate(e.at) === date), receipts = state.receipts.filter((r) => localDate(r.at) === date), tasks = context.tasks ?? [], visible = tasks.filter((t) => !t.deletedAt), catalog = moduleCatalog(state, context.manualModules, context.hiddenModules, config, context.sourceModuleNames), byId = new Map(tasks.map((t) => [t.id, t]));
   const modules = /* @__PURE__ */ new Map();
   const group = (noteId, task) => {
     const ref = moduleForTask(task, noteId, state, catalog, context.manualModules, config);
@@ -3851,20 +3849,111 @@ function dateControls(date) {
   return `<div class="statistics-date-control"><button data-action="day" data-date="${adjacent(-1)}" aria-label="\u4E0A\u4E00\u5929">\u2039</button><label><span class="sr-only">\u7EDF\u8BA1\u65E5\u671F</span><input id="stats-date" type="date" value="${date}" aria-label="\u7EDF\u8BA1\u65E5\u671F"></label><button data-action="day" data-date="${adjacent(1)}" aria-label="\u4E0B\u4E00\u5929">\u203A</button></div>`;
 }
 function renderStatistics(state, date, context) {
-  const s = dailyStats(state, date, DEFAULT_CONFIG, context.source), days = recentDays(date).map((d) => dailyStats(state, d, DEFAULT_CONFIG, context.source)), max = Math.max(0, ...days.map((d) => d.completed));
-  const tasks = context.source?.tasks ?? state.taskRegistry, byId = new Map(tasks.map((t) => [t.id, t])), completed = [...new Map(state.completions.filter((e) => localDate(e.at) === date).map((e) => [e.taskId, e])).values()];
+  const s = dailyStats(state, date, FOLDER_CONFIG, context.source), days = recentDays(date).map((d) => dailyStats(state, d, FOLDER_CONFIG, context.source)), max = Math.max(0, ...days.map((d) => d.completed));
+  const tasks = context.source?.tasks ?? [], byId = new Map(tasks.map((t) => [t.id, t])), completed = [...new Map(state.completions.filter((e) => localDate(e.at) === date).map((e) => [e.taskId, e])).values()];
   return `<main id="main" tabindex="-1" class="statistics-view note-workspace-statistics">${context.dateControls ? dateControls(date) : ""}<div class="stat-summary"><div data-stat="total"><span>\u7D2F\u8BA1\u4EFB\u52A1</span><strong>${s.total}<small>\u9879</small></strong></div><div data-stat="new"><span>\u5F53\u65E5\u65B0\u589E</span><strong>${s.collected}<small>\u9879</small></strong></div><div data-stat="completed"><span>\u5F53\u65E5\u5B8C\u6210</span><strong>${s.completed}<small>\u9879</small></strong></div><div data-stat="notes"><span>\u6D89\u53CA\u7B14\u8BB0</span><strong>${s.notes}<small>\u7BC7</small></strong></div></div><details class="statistics-provenance"><summary>\u67E5\u770B\u7EDF\u8BA1\u53E3\u5F84</summary><p>\u7D2F\u8BA1\u4EFB\u52A1\u662F\u5F53\u524D\u6E05\u5355\u5168\u90E8\u672A\u5220\u9664\u5F85\u529E\u4E0E\u5B8C\u6210\u9879\u3002\u5F53\u65E5\u65B0\u589E\u6309\u6240\u9009\u65E5\u671F\u9996\u6B21\u6536\u5F55\u6216\u521B\u5EFA\u7684\u4EFB\u52A1\u53BB\u91CD\u8BA1\u6570\uFF0C\u5220\u9664\u4E0D\u4F1A\u91CD\u5199\u5386\u53F2\uFF1B\u5F53\u65E5\u5B8C\u6210\u6309\u5F53\u5929\u5B8C\u6210\u8FC7\u7684\u4EFB\u52A1\u53BB\u91CD\u3002</p></details><div class="stats-columns"><section><div class="section-heading"><h2>\u8FD1\u4E03\u5929</h2><span>\u5B8C\u6210\u4EFB\u52A1\u6570</span></div><div class="week-chart">${days.map((d) => `<button data-completed="${d.completed}" class="week-day ${d.date === date ? "current" : ""}" data-action="day" data-date="${d.date}" aria-label="${d.date}\uFF0C${d.completed} \u9879\u5B8C\u6210"><span class="week-value">${d.completed}</span><span class="week-bar" style="height:${max > 0 ? d.completed / max * 88 : 0}px"></span><span class="week-date"><span class="week-month">${d.date.slice(5, 7)}/</span><span>${d.date.slice(8)}</span></span></button>`).join("")}</div></section></div><section class="completion-details"><div class="section-heading"><h2>\u4ECA\u65E5\u5B8C\u6210\u4EFB\u52A1\u660E\u7EC6</h2><span>${completed.length} \u9879</span></div>${completed.length ? `<ul>${completed.map((e) => {
     const task = byId.get(e.taskId);
     return `<li><span>${escapeHtml(task?.label ?? task?.text ?? "\u5DF2\u5220\u9664\u4EFB\u52A1")}</span><time>${new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(e.at))}</time></li>`;
   }).join("")}</ul>` : '<p class="empty">\u5F53\u5929\u6682\u65E0\u5B8C\u6210\u4EFB\u52A1\u3002</p>'}</section></main>`;
 }
 function renderModuleDistribution(state, date, source = {}) {
-  const s = dailyStats(state, date, DEFAULT_CONFIG, source), visible = s.modules.filter((m) => !m.hidden);
+  const s = dailyStats(state, date, FOLDER_CONFIG, source), visible = s.modules.filter((m) => !m.hidden);
   const paths = (name) => [...new Set(state.notes.filter((n) => state.completions.some((i) => i.noteId === n.id && localDate(i.at) === date)).filter((n) => moduleForPath(n.path) === name).map((n) => n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/") + 1) : n.path))].join("\u3001");
   return `<section class="module-card" aria-label="\u6A21\u5757\u5B8C\u6210\u5EA6"><div class="section-heading"><h2>\u6A21\u5757\u5B8C\u6210\u5EA6</h2><button data-action="new-module" class="module-create">\uFF0B \u65B0\u5EFA\u6A21\u5757</button></div><div class="module-total"><span>${date.slice(5).replace("-", "\u6708")}\u65E5</span></div>${visible.length ? `<ul class="module-list">${visible.map((m) => {
     const share = s.completed > 0 ? Math.max(0, Math.min(100, m.completed / s.completed * 100)) : 0;
     return `<li data-module="${escapeHtml(m.name)}" data-module-id="${escapeHtml(m.id)}" data-module-kind="${m.kind}" data-completed="${m.completed}" title="${escapeHtml(paths(m.name))} \xB7 ${m.completed} \u9879\u5B8C\u6210"><div><button class="module-open" data-action="module-menu" data-module-id="${escapeHtml(m.id)}">${escapeHtml(m.name)}</button><span class="module-meta"><span>${m.completed} \u9879\u5B8C\u6210</span></span></div><div class="module-track" role="img" aria-label="${escapeHtml(m.name)}\uFF0C\u5360\u5F53\u65E5\u5B8C\u6210\u6570 ${share.toFixed(1)}%"><span style="width:${share}%"></span></div></li>`;
   }).join("")}</ul>` : '<p class="empty">\u6682\u65E0\u6A21\u5757\u8BB0\u5F55\u3002</p>'}</section>`;
+}
+
+// src/ui/workspace/ui-state.ts
+var attrs = ["data-task", "data-module-id", "data-group", "data-filter", "data-view", "data-action"];
+var quote = (value) => value.replace(/["\\]/g, "\\$&");
+function selectorFor(el) {
+  if (el.id) return "#" + globalThis.CSS.escape(el.id);
+  for (const name of attrs) {
+    const value = el.getAttribute(name);
+    if (value !== null) return `[${name}="${quote(value)}"]`;
+  }
+  return void 0;
+}
+function captureUi(root) {
+  const active = root.ownerDocument.activeElement, inside = active instanceof HTMLElement && root.contains(active);
+  return { scrollTop: root.scrollTop, selector: inside ? selectorFor(active) : void 0, start: inside && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) ? active.selectionStart : void 0, end: inside && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) ? active.selectionEnd : void 0 };
+}
+function restoreUi(root, state) {
+  const target = state.selector ? root.querySelector(state.selector) : void 0;
+  if (target) {
+    target.focus({ preventScroll: true });
+    if (state.start !== void 0 && state.start !== null && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+      try {
+        target.setSelectionRange(state.start, state.end ?? state.start);
+      } catch {
+      }
+    }
+  }
+  root.scrollTop = state.scrollTop;
+}
+
+// src/ui/workspace/actions.ts
+function handleWorkspaceAction(action, el, event, host) {
+  switch (action) {
+    case "task-group-menu": {
+      event.preventDefault();
+      event.stopPropagation();
+      const group = el.dataset.group;
+      if (group) host.openGroup(group);
+      return true;
+    }
+    case "module-menu":
+      host.openModule(el.dataset.moduleId);
+      return true;
+    case "new-module":
+      host.openModule();
+      return true;
+    case "clear-module":
+      host.clearModule();
+      return true;
+    case "restore-module":
+      if (host.restoreModule && el.dataset.moduleId) {
+        host.restoreModule(el.dataset.moduleId);
+        return true;
+      }
+      return false;
+    case "task-view":
+      host.selectView(el.dataset.view === "today" ? "today" : "project");
+      return true;
+    case "new-task":
+    case "edit-task":
+      host.openTask(el.dataset.task);
+      return true;
+    case "filter":
+      host.setFilter(el.dataset.filter === "done" ? "done" : "pending");
+      return true;
+    case "retry-save":
+      host.retrySave();
+      return true;
+    case "recheck":
+      host.recheck(el.dataset.note ?? "");
+      return true;
+    case "source-note": {
+      event.preventDefault();
+      event.stopPropagation();
+      const note = el.dataset.note;
+      if (note) host.openSource(note, Number(el.dataset.line ?? 0));
+      return true;
+    }
+    case "day":
+      if (el.dataset.date) host.setStatsDate(el.dataset.date);
+      return true;
+    case "stats":
+      host.toggleStats();
+      return true;
+    case "tasks":
+      host.toggleTasks();
+      return true;
+    default:
+      return false;
+  }
 }
 
 // src/main.ts
@@ -3881,6 +3970,14 @@ var NoteWorkspace = class extends import_obsidian2.Plugin {
   }
   async onload() {
     const data = await this.loadData();
+    const schema = data?.schemaVersion;
+    if (data && schema !== void 0 && schema !== 7 && this.manifest.dir) {
+      try {
+        await this.app.vault.adapter.write(`${this.manifest.dir}/data.backup-${Date.now()}.json`, JSON.stringify(data));
+      } catch (error) {
+        console.warn("note-trajectory: \u8FC1\u79FB\u5907\u4EFD\u5931\u8D25", error);
+      }
+    }
     try {
       this.controller = new WorkspaceController({ read: async (source) => {
         const file = source;
@@ -3892,35 +3989,39 @@ var NoteWorkspace = class extends import_obsidian2.Plugin {
           if (cleaned !== text) text = await this.app.vault.process(file, (current) => current === text ? cleaned : current);
         }
         return { text, indexed: !!this.app.metadataCache.getFileCache(file) };
-      } }, { now: () => /* @__PURE__ */ new Date() }, { save: (value) => this.saveData(value) }, (question) => this.askImport(question), data ?? null, async (task, path) => {
-        const file = this.app.vault.getFileByPath(path);
-        if (!file) return;
-        await this.app.vault.process(file, (current) => {
-          const views = this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v instanceof import_obsidian2.MarkdownView && v.file?.path === path);
-          if (views.some((v) => v.editor.getValue() !== current)) throw new Error("\u7B14\u8BB0\u4ECD\u5728\u4FDD\u5B58\u4E2D\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u5220\u9664\u3002");
-          return deleteSourceTask(current, task);
-        });
-      }, (question) => this.askGroup(question), async (task, path, done) => {
-        const file = this.app.vault.getFileByPath(path);
-        if (!file) {
-          new import_obsidian2.Notice("\u8FD9\u6761\u5F85\u529E\u7684\u6765\u6E90\u7B14\u8BB0\u5DF2\u4E0D\u53EF\u7528\uFF0C\u53EA\u5728\u63D2\u4EF6\u91CC\u52FE\u9009\u3002");
-          return;
-        }
-        try {
+      } }, { now: () => /* @__PURE__ */ new Date() }, { save: (value) => this.saveData(value) }, (question) => this.askImport(question), data ?? null, {
+        deleteSource: async (task, path) => {
+          const file = this.app.vault.getFileByPath(path);
+          if (!file) return;
           await this.app.vault.process(file, (current) => {
             const views = this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v instanceof import_obsidian2.MarkdownView && v.file?.path === path);
-            if (views.some((v) => v.editor.getValue() !== current)) throw new Error("\u7B14\u8BB0\u6B63\u5728\u7F16\u8F91\uFF0C\u4FDD\u5B58\u540E\u518D\u52FE\u9009");
-            return setSourceChecked(current, task, done);
+            if (views.some((v) => v.editor.getValue() !== current)) throw new Error("\u7B14\u8BB0\u4ECD\u5728\u4FDD\u5B58\u4E2D\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u5220\u9664\u3002");
+            return deleteSourceTask(current, task);
           });
-        } catch (error) {
-          new import_obsidian2.Notice(error instanceof Error ? error.message : String(error));
+        },
+        confirmGroup: (question) => this.askGroup(question),
+        writeSourceCheck: async (task, path, done) => {
+          const file = this.app.vault.getFileByPath(path);
+          if (!file) {
+            new import_obsidian2.Notice("\u8FD9\u6761\u5F85\u529E\u7684\u6765\u6E90\u7B14\u8BB0\u5DF2\u4E0D\u53EF\u7528\uFF0C\u53EA\u5728\u63D2\u4EF6\u91CC\u52FE\u9009\u3002");
+            return;
+          }
+          try {
+            await this.app.vault.process(file, (current) => {
+              const views = this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v instanceof import_obsidian2.MarkdownView && v.file?.path === path);
+              if (views.some((v) => v.editor.getValue() !== current)) throw new Error("\u7B14\u8BB0\u6B63\u5728\u7F16\u8F91\uFF0C\u4FDD\u5B58\u540E\u518D\u52FE\u9009");
+              return setSourceChecked(current, task, done);
+            });
+          } catch (error) {
+            new import_obsidian2.Notice(error instanceof Error ? error.message : String(error));
+          }
         }
       });
     } catch (error) {
       new import_obsidian2.Notice("\u4EFB\u52A1\u6570\u636E\u65E0\u6CD5\u8F7D\u5165\uFF0C\u539F\u6570\u636E\u5DF2\u4FDD\u7559\u3002");
       throw error;
     }
-    registerUpdateCommand(this, () => this.controller.ready());
+    registerUpdateCommand(this);
     this.edits = new EditorSync((f, text) => {
       if (!this.stopped) this.controller.edit(f, text);
     }, (f, text) => this.controller.indexed(f, text), (fn, ms) => window.setTimeout(fn, ms), (timer) => window.clearTimeout(timer));
@@ -4144,8 +4245,10 @@ var WorkspaceView = class extends import_obsidian2.ItemView {
     this.unbindSortables = void 0;
     const c = this.plugin.controller;
     this.homeDate = localDate(c.now());
+    const ui = captureUi(this.contentEl);
     this.contentEl.innerHTML = `<header><strong>${this.stats ? "\u6BCF\u65E5\u7EDF\u8BA1" : "\u5F85\u529E\u6E05\u5355"}</strong><button data-action="stats">${this.stats ? "\u8FD4\u56DE\u4EFB\u52A1" : "\u7EDF\u8BA1"}</button></header><p class="readonly-notice">\u672C\u5730\u4FDD\u5B58 \xB7 \u6301\u7EED\u79EF\u7D2F</p>${c.storageError ? `<p class="storage-error" role="alert">${escapeHtml(c.storageError)} <button data-action="retry-save">\u91CD\u8BD5\u4FDD\u5B58</button></p>` : ""}${this.stats ? this.statistics() : `<div class="home-modules note-workspace-statistics">${renderModuleDistribution(c.state, localDate(c.now()), c.analyticsContext)}</div><div class="readonly-disclosure"><button class="readonly-toggle" data-action="tasks" aria-expanded="${this.tasksOpen}" aria-controls="readonly-task-body" aria-label="${this.tasksOpen ? "\u6536\u8D77" : "\u5C55\u5F00"}\u4EFB\u52A1"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" style="transform:rotate(${this.tasksOpen ? 180 : 0}deg)"><path d="m6 9 6 6 6-6"/></svg></button><span class="tasks-heading">\u5F85\u529E</span><button class="task-add-header" data-action="new-task" aria-label="\u521B\u5EFA\u5F85\u529E">\uFF0B</button></div><div id="readonly-task-body" class="readonly-task-body" ${this.tasksOpen ? "" : "hidden"}>${this.tasks()}</div>`}<details><summary>\u8BB0\u5F55\u4E0E\u5BFC\u5165\u72B6\u6001</summary><p>\u7D2F\u8BA1 ${c.tasks.length} \u6761\u4EFB\u52A1 \xB7 ${c.pending.length} \u6761\u5F85\u529E \xB7 \u4EFB\u52A1\u4E0E\u5386\u53F2\u4FDD\u5B58\u5728\u63D2\u4EF6\u672C\u5730\u6587\u4EF6</p>${Object.entries(c.data.decisions).filter(([, decision]) => decision === "skip").map(([id2]) => `<p>${escapeHtml(c.title(id2))} \xB7 \u5DF2\u8DF3\u8FC7 <button data-action="recheck" data-note="${escapeHtml(id2)}">\u91CD\u65B0\u8BFB\u53D6</button></p>`).join("")}${[...c.observed.values()].filter((n) => n.error).map((n) => `<p>${escapeHtml(n.path)}\uFF1A${escapeHtml(n.error)}</p>`).join("")}</details>`;
     if (!this.stats) this.unbindSortables = bindModuleSortables(this.contentEl, c);
+    restoreUi(this.contentEl, ui);
   }
   statistics() {
     return renderStatistics(this.plugin.controller.state, this.statsDate, { dateControls: true, source: this.plugin.controller.analyticsContext });
@@ -4199,77 +4302,56 @@ var WorkspaceView = class extends import_obsidian2.ItemView {
     }
     const b = event.target.closest("button,a[data-action]");
     if (!b) return;
-    const action = b.dataset.action;
-    if (action === "task-group-menu") {
-      event.preventDefault();
-      event.stopPropagation();
-      const group = this.plugin.controller.groups.find((g) => g.id === b.dataset.group);
-      this.taskGroupModal?.close();
-      this.taskGroupModal = new TaskGroupModal(this.app, this.plugin.controller, group, () => this.render());
-      this.taskGroupModal.open();
-      return;
-    }
-    if (action === "module-menu") {
-      this.openModule(b.dataset.moduleId);
-      return;
-    }
-    if (action === "new-module") {
-      this.openModule();
-      return;
-    }
-    if (action === "clear-module") {
-      this.moduleFilter = void 0;
-      this.render();
-      return;
-    }
-    if (action === "task-view") {
-      this.moduleFilter = void 0;
-      this.taskView = b.dataset.view ?? "today";
-      this.render();
-      return;
-    }
-    if (action === "new-task" || action === "edit-task") {
-      this.openEditor(b.dataset.task);
-      return;
-    }
-    if (action === "filter") {
-      this.taskFilter = b.dataset.filter === "done" ? "done" : "pending";
-      this.render();
-      return;
-    }
-    if (action === "retry-save") {
-      void this.plugin.controller.persist().catch(() => {
-      });
-      return;
-    }
-    if (action === "recheck") {
-      const id2 = b.dataset.note, n = this.plugin.controller.state.notes.find((n2) => n2.id === id2), file = n && this.app.vault.getFileByPath(n.path);
-      if (file) void this.plugin.controller.open(file).then(() => this.plugin.controller.collect(n.id, true)).catch((error) => new import_obsidian2.Notice(String(error)));
-      return;
-    }
-    if (action === "source-note") {
-      event.preventDefault();
-      event.stopPropagation();
-      const n = this.plugin.controller.state.notes.find((n2) => n2.id === b.dataset.note), file = n && this.app.vault.getFileByPath(n.path);
-      if (file) void this.app.workspace.getLeaf("tab").openFile(file, { active: true, eState: { line: Number(b.dataset.line) } });
-      else new import_obsidian2.Notice("\u6E90\u7B14\u8BB0\u5DF2\u4E0D\u53EF\u7528\u3002");
-      return;
-    }
-    if (action === "day") {
-      this.statsDate = b.dataset.date;
-      this.render();
-      return;
-    }
-    if (action === "stats") {
-      if (!this.stats) this.savedScroll = this.contentEl.scrollTop;
-      this.stats = !this.stats;
-      this.render();
-      this.contentEl.scrollTop = this.stats ? 0 : this.savedScroll;
-    }
-    if (action === "tasks") {
-      this.tasksOpen = !this.tasksOpen;
-      this.render();
-    }
+    handleWorkspaceAction(b.dataset.action, b, event, {
+      openTask: (id2) => this.openEditor(id2),
+      openModule: (id2) => this.openModule(id2),
+      openGroup: (groupId) => {
+        const group = this.plugin.controller.groups.find((g) => g.id === groupId);
+        this.taskGroupModal?.close();
+        this.taskGroupModal = new TaskGroupModal(this.app, this.plugin.controller, group, () => this.render());
+        this.taskGroupModal.open();
+      },
+      openSource: (noteId, line) => {
+        const n = this.plugin.controller.state.notes.find((n2) => n2.id === noteId), file = n && this.app.vault.getFileByPath(n.path);
+        if (file) void this.app.workspace.getLeaf("tab").openFile(file, { active: true, eState: { line } });
+        else new import_obsidian2.Notice("\u6E90\u7B14\u8BB0\u5DF2\u4E0D\u53EF\u7528\u3002");
+      },
+      toggleTasks: () => {
+        this.tasksOpen = !this.tasksOpen;
+        this.render();
+      },
+      selectView: (view) => {
+        this.moduleFilter = void 0;
+        this.taskView = view;
+        this.render();
+      },
+      setFilter: (filter) => {
+        this.taskFilter = filter;
+        this.render();
+      },
+      clearModule: () => {
+        this.moduleFilter = void 0;
+        this.render();
+      },
+      setStatsDate: (date) => {
+        this.statsDate = date;
+        this.render();
+      },
+      toggleStats: () => {
+        if (!this.stats) this.savedScroll = this.contentEl.scrollTop;
+        this.stats = !this.stats;
+        this.render();
+        this.contentEl.scrollTop = this.stats ? 0 : this.savedScroll;
+      },
+      recheck: (noteId) => {
+        const n = this.plugin.controller.state.notes.find((n2) => n2.id === noteId), file = n && this.app.vault.getFileByPath(n.path);
+        if (file) void this.plugin.controller.open(file).then(() => this.plugin.controller.collect(noteId, true)).catch((error) => new import_obsidian2.Notice(String(error)));
+      },
+      retrySave: () => {
+        void this.plugin.controller.persist().catch(() => {
+        });
+      }
+    });
   }
 };
 var ImportModal = class extends import_obsidian2.Modal {
