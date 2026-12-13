@@ -1,7 +1,7 @@
 {
   "id": "note-trajectory",
   "name": "待办清单",
-  "version": "8.0.0",
+  "version": "8.0.1",
   "minAppVersion": "1.13.7",
   "description": "管理本地待办：创建、编辑、删除、来源链接与每日记录统计。",
   "author": "auryn",
